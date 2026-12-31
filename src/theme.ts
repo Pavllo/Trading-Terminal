@@ -69,6 +69,7 @@ export function applyToPage(t: Theme): void {
   for (const [name, value] of Object.entries({
     ground: t.ground, text: t.text, accent, ink: isLight(accent) ? '#0b0d0f' : '#ffffff',
     up: legible(t.up, t.ground), down: legible(t.down, t.ground, 3), good: legible('#4db6a0', t.ground), bad: legible('#e2705f', t.ground),
+    warn: legible('#d9a441', t.ground, 4.5), 'code-string': legible('#8fbf7f', t.ground, 4.5), 'code-number': legible('#d99a6c', t.ground, 4.5), 'code-keyword': legible('#b68cd9', t.ground, 4.5), 'code-name': legible('#6fa8dc', t.ground, 4.5),
   })) root.setProperty(`--${name}`, value);
   root.colorScheme = isLight(t.ground) ? 'light' : 'dark';
 }

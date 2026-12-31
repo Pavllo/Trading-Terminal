@@ -251,3 +251,48 @@ body { margin: 0; height: 100dvh; overflow: hidden; }
 .p-book .foot { padding-top: 6px; }
 .p-book .between { display: flex; justify-content: space-between; margin-bottom: 5px; }
 .p-book .share { display: flex; justify-content: space-between; padding-top: 7px; font-size: 12px; background: linear-gradient(90deg, var(--good) calc(var(--buy) - 1px), transparent 0 calc(var(--buy) + 1px), var(--bad) 0) 0 0 / 100% 4px no-repeat; }
+
+/* Pine editor */
+.p-pine { display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; }
+.p-pine .bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.p-pine .bar .gap { flex: 1; }
+.p-pine .name { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 100%; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer; }
+.p-pine .name:hover { background: var(--raised); }
+.p-pine .name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.p-code { flex: 1 1 60%; min-height: 120px; display: flex; overflow: auto; background: var(--ground); font: 12.5px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 4; }
+.p-code .lines { position: sticky; left: 0; z-index: 2; flex: none; min-width: 40px; height: max-content; min-height: 100%; padding: 8px 10px 8px 6px; background: var(--ground); color: var(--muted); text-align: right; user-select: none; }
+.p-code .lines span { display: block; opacity: .7; }
+.p-code .lines .bad { margin: 0 -10px 0 -6px; padding: 0 10px 0 6px; background: var(--bad); color: #fff; opacity: 1; }
+.p-code .page { position: relative; flex: 1; display: grid; height: max-content; min-height: 100%; }
+.p-code pre, .p-code textarea { grid-area: 1 / 1; margin: 0; padding: 8px 30px 8px 6px; border: 0; font: inherit; letter-spacing: 0; white-space: pre; tab-size: 4; }
+.p-code pre { min-width: max-content; pointer-events: none; color: var(--text); }
+.p-body .p-code textarea { width: 100%; height: 100%; padding: 8px 30px 8px 6px; border: 0; border-radius: 0; resize: none; outline: none; overflow: hidden; background: none; color: transparent; caret-color: var(--text); }
+.p-code textarea::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.p-code i { font-style: normal; }
+.p-code .comment { color: var(--muted); }
+.p-code .string, .p-code .color { color: var(--code-string); }
+.p-code .number { color: var(--code-number); }
+.p-code .keyword, .p-code .type { color: var(--code-keyword); }
+.p-code .builtin, .p-code .call { color: var(--code-name); }
+.complete { position: absolute; z-index: 5; min-width: 180px; max-width: 320px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
+.complete button { display: block; width: 100%; padding: 2px 8px; border: 0; border-radius: 5px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.complete button[aria-selected="true"], .complete button:hover { background: var(--raised); }
+.p-pine .result { flex: 0 1 40%; min-height: 120px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.p-pine .result .p-tabs { margin: 0; padding: 6px 8px 2px; }
+.p-pine .out { flex: 1; min-height: 0; overflow: auto; padding: 4px 12px 12px; }
+.p-pine .problem { display: block; width: 100%; padding: 8px 10px; border: 0; border-left: 3px solid var(--bad); background: var(--raised); color: var(--text); text-align: left; cursor: pointer; overflow-wrap: anywhere; user-select: text; }
+.command { margin: 6px 0; padding: 8px 10px; border-radius: 6px; background: var(--raised); font: 12.5px/1.5 ui-monospace, Menlo, monospace; user-select: text; }
+.logs { font: 12px/1.5 ui-monospace, Menlo, monospace; user-select: text; }
+.logs > div { display: flex; gap: 10px; }
+.logs .warning span { color: var(--warn); }
+.logs .error span { color: var(--bad); }
+.p-report .net { display: flex; align-items: baseline; justify-content: space-between; margin: 8px 0 2px; }
+.p-report .net span { color: var(--muted); }
+.p-report .net b { font-size: 19px; font-weight: 650; }
+.p-report .table { overflow: auto; }
+.p-report .table.long { max-height: 300px; }
+.p-report tbody tr { cursor: pointer; }
+.p-report tbody tr:hover { background: var(--raised); }
+.facts.three { grid-template-columns: repeat(3, 1fr); gap: 4px 28px; }
+.p-wide { width: min(1000px, 94vw) !important; max-width: none !important; }
+.p-max { position: fixed !important; inset: 0 !important; z-index: 40; width: auto !important; max-width: none !important; }

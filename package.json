@@ -11,6 +11,7 @@
     "start": "node dist/server/index.js --open",
     "build": "tsc && vite build && vite build --ssr server/index.ts --outDir dist/server",
     "dev": "vite",
+    "pine": "npm install --no-save @luxalgo/vela-pinets@0.3.10 pinets@0.13.2 && npm run build",
     "test": "node --test \"test/*.test.ts\"",
     "fixture": "node test/fixture-ea.ts"
   },

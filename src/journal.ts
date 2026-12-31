@@ -1,14 +1,15 @@
 // The trade journal: practice trades, past trades of the MT5 account, trades added by hand, and notes on the chart.
 import { registerIcon, registerRendererLayer, registerSidePanel, registerWidgetAction } from '@luxalgo/vela/plugin';
 import { tradesFromDeals } from '../shared/deals.ts';
-import { money, periodStart, summarize, type Period, type Summary } from '../shared/paper.ts';
+import { money, periodStart, summarize, type Period } from '../shared/paper.ts';
 import type { DealsReply } from '../shared/protocol.ts';
 import { brokerToUtc } from '../shared/time.ts';
 import { ApiFailure } from './api.ts';
 import { app, plain } from './app.ts';
+import { curve } from './curve.ts';
 import { ICONS, askText, button, confirmDialog, el, field, fixed, iconButton, id, openDialog, saveFile, select, svg, tone } from './dom.ts';
+import { jump, when } from './jump.ts';
 import { onOtherWindow } from './leader.ts';
-import { barsOf } from './series.ts';
 import { begin } from './sky.ts';
 import { keyFor, read, write } from './store.ts';
 import { FONT, legible, mix } from './theme.ts';
@@ -61,29 +62,7 @@ function balanceBefore(list: Entry[]): number {
   return (has('practice') ? practiceAccount().balance - sum('practice') : 0) + (has('mt5') && pastAccount ? pastAccount.balance - sum('mt5') : 0);
 }
 const name = (symbol: string) => app.market.find(symbol)?.name ?? symbol;
-const when = (ms: number, year = false) => new Date(ms).toLocaleString('en-GB', { timeZone: app.cell.displayTimezone || 'UTC', day: '2-digit', month: 'short', ...(year && { year: 'numeric' }), hour: '2-digit', minute: '2-digit' });
 const digits = (symbol: string) => app.market.find(symbol)?.info.digits ?? 5;
-
-/** Account value after every closed trade. One line in the theme's accent, with a crosshair that names the moment under it. */
-function curve(s: Summary, currency: string): HTMLElement {
-  const box = el('div', { class: 'curve' }), w = 340, h = 108, points = s.curve;
-  if (points.length < 3) return box;
-  const values = points.map((p) => p.value), low = Math.min(...values), high = Math.max(...values), span = high - low || 1, x = (i: number) => (i / (points.length - 1)) * w, y = (v: number) => 6 + (1 - (v - low) / span) * (h - 12);
-  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.value).toFixed(1)}`).join(''), base = y(points[0]!.value).toFixed(1);
-  box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Account value after each closed trade"><path class="zero" d="M0 ${base}H${w}"/><path class="line" d="${line}"/><path class="cross" d=""/></svg><i></i>`;
-  const tip = el('div', { class: 'tip' }), dot = box.querySelector('i')!, cross = box.querySelector<SVGPathElement>('.cross')!;
-  box.append(el('small', { class: 'num high' }, fixed(high, 0)), el('small', { class: 'num low' }, fixed(low, 0)), tip);
-  const hide = () => { tip.style.opacity = dot.style.opacity = '0'; cross.setAttribute('d', ''); };
-  box.onpointerleave = hide;
-  box.onpointermove = (e) => {
-    const r = box.getBoundingClientRect(), i = Math.max(0, Math.min(points.length - 1, Math.round(((e.clientX - r.x) / r.width) * (points.length - 1)))), p = points[i]!, left = (x(i) / w) * r.width;
-    cross.setAttribute('d', `M${x(i)} 0V${h}`);
-    dot.style.cssText = `opacity:1;left:${left}px;top:${(y(p.value) / h) * 100}%`;
-    tip.replaceChildren(el('b', { class: 'num' }, `${fixed(p.value, 2)} ${currency}`), el('small', {}, i ? when(p.time, true) : 'Before the first trade'));
-    tip.style.cssText = `opacity:1;${left < r.width / 2 ? `left:${left + 12}px` : `right:${r.width - left + 12}px`}`;
-  };
-  return box;
-}
 
 registerIcon('pulse-journal', svg(ICONS.journal));
 registerSidePanel({
@@ -134,24 +113,6 @@ function publish(): void {
   marks.practice = view.onChart;
   repaint();
 }
-/** Opens a market at a moment, with enough history loaded to reach it. */
-async function jump(symbol: string, from: number, to: number): Promise<void> {
-  if (!app.market.find(symbol)) return app.toast(`${symbol} is not in your broker’s list.`, 'error');
-  const { cell } = app, minutes = (tf: string) => ({ '1D': 1440, '1W': 10_080, '1M': 43_200 })[tf] ?? Number(tf), far = (tf: string) => (Date.now() - from) / (minutes(tf) * 60_000) + 100;
-  // A minute chart cannot reach a trade from last year, so take the finest timeframe that can.
-  const tf = [cell.timeframe, '5', '15', '60', '240', '1D'].find((t) => minutes(t) >= minutes(cell.timeframe) && far(t) < 20_000) ?? '1D', bar = minutes(tf) * 60_000;
-  if (plain(cell.symbol) !== symbol) app.show(symbol);
-  if (cell.timeframe !== tf) cell.setTimeframe(tf);
-  const { chart } = cell;
-  await chart.ready();
-  await chart.historyComplete();
-  const wanted = Math.ceil(far(tf));
-  if (wanted > (chart.market.bars ?? 0)) { await chart.setMarket({ bars: wanted }); await chart.historyComplete(); }
-  // Counted in candles, because weekends take no space on the chart.
-  const bars = barsOf(chart), a = bars.findIndex((b) => b.time + bar > from), b = bars.findLastIndex((x) => x.time <= to), side = Math.max(45, b - a);
-  if (a >= 0 && b >= 0) chart.setVisibleRange({ from: bars[Math.max(0, a - side)]!.time, to: bars[b + side]?.time ?? bars.at(-1)!.time + 5 * bar });
-}
-
 /** Details and a note for any trade; every field for one that was added by hand. */
 function tradeDialog(t: Entry | null): void {
   const own = !t || t.account === 'own';
