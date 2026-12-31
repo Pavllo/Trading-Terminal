@@ -66,6 +66,7 @@ body { margin: 0; height: 100dvh; overflow: hidden; }
 .p-inline { display: flex; gap: 8px; margin-bottom: 8px; }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
 .field > span { color: var(--muted); }
+.field > span :is(input, select) { color: var(--text); }
 .field input[type="range"] { width: 120px; }
 .field input[type="text"], .field select { max-width: 60%; }
 .p-list { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; max-height: 46vh; overflow: auto; }
@@ -158,3 +159,38 @@ body { margin: 0; height: 100dvh; overflow: hidden; }
 .p-ring .label { position: absolute; top: 112px; left: 0; transform: translateX(-50%); padding: 3px 9px; border-radius: 6px; background: var(--panel); color: var(--text); font: 12px/1.4 system-ui, sans-serif; white-space: nowrap; }
 .p-list.free { max-height: none; }
 .p-row.resting .p-main { opacity: .55; }
+
+/* Practice trading */
+.p-order .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0; }
+.p-order .side { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 7px; border: 1px solid var(--line); border-radius: 7px; background: none; cursor: pointer; }
+.p-order .side small { color: inherit; }
+.p-order .side b { font-size: 15px; }
+.p-order .side.sell { color: var(--bad); }
+.p-order .side.buy { color: var(--good); }
+.p-order .side[aria-pressed="true"] { border-color: currentColor; background: color-mix(in srgb, currentColor 13%, transparent); }
+.p-order .p-inline { margin: 0; }
+.p-order .field input[type="number"] { width: 84px; }
+.p-order .field > input[type="text"] { width: 110px; }
+.p-order .field label { color: var(--muted); }
+.facts { display: grid; gap: 3px; margin: 10px 0; }
+.facts > div { display: flex; justify-content: space-between; gap: 10px; }
+.facts span { color: var(--muted); }
+.facts b { font-weight: 550; }
+.p-order .send { width: 100%; padding: 9px; border: 0; border-radius: 7px; font-weight: 650; color: var(--ground); cursor: pointer; }
+.p-order .send.buy { background: var(--good); }
+.p-order .send.sell { background: var(--bad); }
+.p-order .facts .up { color: var(--good); }
+.p-order .facts .down { color: var(--bad); }
+.p-positions { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; padding: 0 12px; }
+.p-positions .bar { display: flex; align-items: center; gap: 14px; height: 34px; overflow: hidden; white-space: nowrap; }
+.p-positions .bar .p-tabs { margin: 0; }
+.p-positions .bar > span:not(.p-tabs) { color: var(--muted); }
+.p-positions .bar b { color: var(--text); font-weight: 550; }
+.p-positions .bar b.up { color: var(--good); }
+.p-positions .bar b.down { color: var(--bad); }
+.p-positions .table { height: 128px; overflow: auto; }
+.table table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+.table th { position: sticky; top: 0; z-index: 1; padding: 3px 12px 3px 0; background: var(--ground); font-size: 11px; font-weight: 450; color: var(--muted); text-align: left; }
+.table td { padding: 4px 12px 4px 0; border-top: 1px solid var(--line); }
+.table .acts { display: inline-flex; gap: 12px; }
+.p-over-order canvas { cursor: ns-resize !important; }

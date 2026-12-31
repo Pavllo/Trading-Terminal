@@ -99,9 +99,10 @@ inline int WebRequest(const string &, const string &url, const string &headers, 
 }
 
 // Market data
-enum ENUM_TIMEFRAMES { PERIOD_M1 = 1, PERIOD_M5 = 5, PERIOD_M15 = 15, PERIOD_M30 = 30, PERIOD_H1 = 60, PERIOD_H4 = 240, PERIOD_D1 = 1440, PERIOD_W1 = 10080, PERIOD_MN1 = 43200 };
+enum ENUM_TIMEFRAMES { PERIOD_M1 = 1, PERIOD_M2 = 2, PERIOD_M3 = 3, PERIOD_M4 = 4, PERIOD_M5 = 5, PERIOD_M6 = 6, PERIOD_M10 = 10, PERIOD_M12 = 12, PERIOD_M15 = 15, PERIOD_M20 = 20, PERIOD_M30 = 30, PERIOD_H1 = 60, PERIOD_H2 = 120, PERIOD_H3 = 180, PERIOD_H4 = 240, PERIOD_H6 = 360, PERIOD_H8 = 480, PERIOD_H12 = 720, PERIOD_D1 = 1440, PERIOD_W1 = 10080, PERIOD_MN1 = 43200 };
+inline string EnumToString(ENUM_TIMEFRAMES tf) { int m = tf; std::string s = m >= 43200 ? "MN1" : m >= 10080 ? "W1" : m >= 1440 ? "D1" : m >= 60 ? "H" + std::to_string(m / 60) : "M" + std::to_string(m); return "PERIOD_" + s; }
 struct MqlRates { datetime time; double open, high, low, close; long tick_volume; int spread; long real_volume; };
-struct MqlTick { datetime time; double bid, ask, last; ulong volume; long time_msc; uint flags; };
+struct MqlTick { datetime time; double bid, ask, last; ulong volume; long time_msc; uint flags; double volume_real; };
 enum { SERIES_SYNCHRONIZED = 1, SYMBOL_CALC_MODE_FOREX = 0, SYMBOL_CALC_MODE_FOREX_NO_LEVERAGE = 5, SYMBOL_TRADE_MODE_FULL = 4 };
 enum SI { SYMBOL_DIGITS = 1, SYMBOL_CUSTOM, SYMBOL_TRADE_CALC_MODE, SYMBOL_TRADE_MODE, SYMBOL_FILLING_MODE, SYMBOL_TRADE_STOPS_LEVEL };
 enum SS { SYMBOL_CURRENCY_BASE = 1, SYMBOL_CURRENCY_PROFIT, SYMBOL_DESCRIPTION, SYMBOL_PATH };
@@ -138,15 +139,29 @@ inline double SymbolInfoDouble(const string &n, int p) {
   const Sym &s = g_symbols[n.s];
   switch (p) { case SYMBOL_POINT: return std::pow(10, -s.digits); case SYMBOL_VOLUME_MIN: case SYMBOL_VOLUME_STEP: return s.step; case SYMBOL_VOLUME_MAX: return 100; case SYMBOL_TRADE_CONTRACT_SIZE: return s.contract; case SYMBOL_BID: return s.bid; case SYMBOL_ASK: return s.ask; default: return 0; }
 }
-inline bool SymbolInfoTick(const string &n, MqlTick &t) { const Sym &s = g_symbols[n.s]; if (!s.selected) return false; t = {datetime(g_now), s.bid, s.ask, 0, 0, g_now * 1000, 0}; return true; }
+inline bool SymbolInfoTick(const string &n, MqlTick &t) { const Sym &s = g_symbols[n.s]; if (!s.selected) return false; t = {datetime(g_now), s.bid, s.ask, 0, 0, g_now * 1000, 0, 0}; return true; }
+// One tick each second of the last hour
+enum { COPY_TICKS_ALL = 3 };
+inline int CopyTicks(const string &n, Array<MqlTick> &out, uint, ulong from, uint count) {
+  const Sym &s = g_symbols[n.s]; out.v.clear();
+  for (long t = std::max<long>((from + 999) / 1000, g_now - 3600); t <= g_now && out.v.size() < count; t++) { double p = s.bid + (t % 5) * std::pow(10, -s.digits); out.v.push_back({datetime(t), p, p + s.ask - s.bid, 0, 0, t * 1000, 6, 0}); }
+  return (int)out.v.size();
+}
+// Every symbol but gold has two levels of depth
+enum { BOOK_TYPE_SELL = 1, BOOK_TYPE_BUY, BOOK_TYPE_SELL_MARKET, BOOK_TYPE_BUY_MARKET };
+struct MqlBookInfo { int type; double price; long volume; double volume_real; };
+inline std::set<std::string> g_book;
+inline bool MarketBookAdd(const string &n) { if (n.s == "XAUUSD") { g_error = 4901; return false; } g_book.insert(n.s); return true; }
+inline bool MarketBookRelease(const string &n) { return g_book.erase(n.s) > 0; }
+inline bool MarketBookGet(const string &n, Array<MqlBookInfo> &b) { if (!g_book.count(n.s)) return false; const Sym &s = g_symbols[n.s]; double p = std::pow(10, -s.digits); b.v = {{1, s.ask + p, 7, 0}, {1, s.ask, 3, 2.5}, {2, s.bid, 4, 0}, {2, s.bid - p, 9, 0}}; return true; }
 
 // Account and terminal
-enum { ACCOUNT_LOGIN = 1, ACCOUNT_MARGIN_MODE, ACCOUNT_TRADE_ALLOWED, ACCOUNT_MARGIN_MODE_RETAIL_HEDGING = 2, ACCOUNT_SERVER = 1, ACCOUNT_COMPANY = 2, ACCOUNT_BALANCE = 1, ACCOUNT_EQUITY = 2 };
+enum { ACCOUNT_LOGIN = 1, ACCOUNT_MARGIN_MODE, ACCOUNT_TRADE_ALLOWED, ACCOUNT_MARGIN_MODE_RETAIL_HEDGING = 2, ACCOUNT_SERVER = 1, ACCOUNT_COMPANY = 2, ACCOUNT_CURRENCY = 3, ACCOUNT_BALANCE = 1, ACCOUNT_EQUITY = 2 };
 enum { TERMINAL_CONNECTED = 1, TERMINAL_TRADE_ALLOWED, TERMINAL_BUILD, MQL_TRADE_ALLOWED = 1 };
 struct Account { long login = 0; std::string server, company; double balance = 0, equity = 0; bool online = true, trading = true; };
 inline Account g_account;
 inline long AccountInfoInteger(int p) { return p == ACCOUNT_LOGIN ? g_account.login : p == ACCOUNT_MARGIN_MODE ? 2 : g_account.trading; }
-inline string AccountInfoString(int p) { return p == ACCOUNT_SERVER ? g_account.server : g_account.company; }
+inline string AccountInfoString(int p) { return p == ACCOUNT_SERVER ? g_account.server : p == ACCOUNT_CURRENCY ? "USD" : g_account.company; }
 inline double AccountInfoDouble(int p) { return p == ACCOUNT_BALANCE ? g_account.balance : g_account.equity; }
 inline long TerminalInfoInteger(int p) { return p == TERMINAL_CONNECTED ? g_account.online : p == TERMINAL_TRADE_ALLOWED ? g_account.trading : 5500; }
 inline long MQLInfoInteger(int) { return g_account.trading; }
@@ -158,8 +173,9 @@ enum { DEAL_ENTRY_IN, DEAL_ENTRY_OUT, DEAL_ENTRY_INOUT, DEAL_ENTRY_OUT_BY };
 enum PI { POSITION_IDENTIFIER, POSITION_TYPE, POSITION_TIME, POSITION_MAGIC };
 enum PD { POSITION_VOLUME, POSITION_PRICE_OPEN, POSITION_SL, POSITION_TP };
 enum PS { POSITION_SYMBOL };
-enum DI { DEAL_ENTRY, DEAL_POSITION_ID, DEAL_MAGIC };
-enum DD { DEAL_VOLUME };
+enum DI { DEAL_ENTRY, DEAL_POSITION_ID, DEAL_MAGIC, DEAL_TIME, DEAL_TYPE };
+enum DD { DEAL_VOLUME, DEAL_PRICE, DEAL_COMMISSION, DEAL_FEE, DEAL_SWAP, DEAL_PROFIT, DEAL_SL, DEAL_TP };
+enum DS { DEAL_SYMBOL, DEAL_COMMENT };
 struct Position { long id; std::string symbol; int type; double volume, price, sl, tp; long time, magic; };
 struct Deal { long position; int entry; double volume; long magic; };
 inline std::vector<Position> g_positions; inline std::vector<Deal> g_deals, g_view; inline Position *g_sel = nullptr;
@@ -172,8 +188,9 @@ inline bool HistorySelect(datetime, datetime) { g_view = g_deals; return true; }
 inline bool HistorySelectByPosition(long id) { g_view.clear(); for (auto &d : g_deals) if (d.position == id) g_view.push_back(d); return true; }
 inline int HistoryDealsTotal() { return (int)g_view.size(); }
 inline ulong HistoryDealGetTicket(int i) { return i + 1; }
-inline long HistoryDealGetInteger(ulong t, DI p) { auto &d = g_view[t - 1]; return p == DEAL_ENTRY ? d.entry : p == DEAL_POSITION_ID ? d.position : d.magic; }
-inline double HistoryDealGetDouble(ulong t, DD) { return g_view[t - 1].volume; }
+inline long HistoryDealGetInteger(ulong t, DI p) { auto &d = g_view[t - 1]; return p == DEAL_ENTRY ? d.entry : p == DEAL_POSITION_ID ? d.position : p == DEAL_TIME ? g_now : p == DEAL_TYPE ? d.entry : d.magic; }
+inline double HistoryDealGetDouble(ulong t, DD p) { return p == DEAL_VOLUME ? g_view[t - 1].volume : p == DEAL_PRICE ? 1.0844 : p == DEAL_COMMISSION ? -2 : p == DEAL_FEE ? -0.5 : p == DEAL_PROFIT ? 12 : 0; }
+inline string HistoryDealGetString(ulong, DS p) { return p == DEAL_SYMBOL ? "EURUSD" : "a\tnote"; }
 
 enum ENUM_ORDER_TYPE_FILLING { ORDER_FILLING_FOK, ORDER_FILLING_IOC, ORDER_FILLING_RETURN };
 enum { SYMBOL_FILLING_FOK = 1, SYMBOL_FILLING_IOC = 2 };

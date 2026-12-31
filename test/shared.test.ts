@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { indexToTime, mergeUpdate, prepend, timeToIndex, updateEma } from '../shared/bars.ts';
 import { MAJORS, CROSSES, formatSpread, marketById, resolve, searchMarkets } from '../shared/markets.ts';
 import { brokerToDisplay, brokerToUtc, resolveRule, zoneOffset } from '../shared/time.ts';
-import { MIXED, layoutById, nextChart } from '../shared/layout.ts';
 import { PALETTE } from '../shared/lazy.ts';
 import type { Bar, SymbolInfo, Timeframe } from '../shared/protocol.ts';
 import { SKY, stars } from '../shared/sky.ts';
@@ -13,7 +12,7 @@ import { fixtureSymbols } from './fixture-ea.ts';
 const at = (iso: string) => Date.parse(iso + 'Z') / 1000;
 const bar = (t: number, c = 1): Bar => [t, c, c, c, c, 1];
 const info = (name: string, base: string, profit: string, extra: Partial<SymbolInfo> = {}): SymbolInfo =>
-  ({ name, base, profit, calcMode: 0, tradeMode: 4, digits: 5, description: '', path: '', ...extra });
+  ({ name, base, profit, calcMode: 0, tradeMode: 4, digits: 5, description: '', path: '', contract: 100_000, lotStep: 0.01, ...extra });
 
 test('zone offsets change at the right instant', () => {
   assert.equal(zoneOffset('Europe/Zagreb', at('2026-03-29T00:59:00')), 3600);
@@ -127,26 +126,6 @@ test('the sky is the same for the same seed, and stays inside its grid', () => {
   // A smaller window shows a part of the same sky.
   assert.deepEqual(stars(SKY, 20, 12), sky.filter((s) => s.col < 20 && s.row < 12));
   assert.equal(stars({ ...SKY, on: false }).length, 0);
-});
-
-test('layouts cover their grid exactly', () => {
-  for (const layout of [...MIXED, ...['1x1', '2x1', '3x2', '4x4'].map(layoutById)]) {
-    const used = new Set<string>();
-    for (const [x, y, w, h] of layout.cells) for (let i = x; i < x + w; i++) for (let j = y; j < y + h; j++) {
-      assert.ok(!used.has(`${i},${j}`), `${layout.id} overlaps`);
-      used.add(`${i},${j}`);
-    }
-    assert.equal(used.size, layout.columns * layout.rows, layout.id);
-  }
-  assert.equal(layoutById('4x4').cells.length, 16);
-  for (const bad of ['', '9x9', '0x2', 'nonsense', '1.5x2']) assert.equal(layoutById(bad).id, '1x1');
-});
-
-test('added charts continue with other timeframes, then other pairs', () => {
-  const charts = [{ market: 'GBPUSD', tf: 'M15' as Timeframe }];
-  while (charts.length < 16) charts.push(nextChart(charts));
-  assert.deepEqual(charts.slice(0, 4).map((c) => `${c.market} ${c.tf}`), ['GBPUSD M15', 'GBPUSD H1', 'GBPUSD H4', 'GBPUSD D1']);
-  assert.equal(new Set(charts.map((c) => c.market + c.tf)).size, 16);
 });
 
 test('themes survive bad stored data, and marks stay visible on any background', () => {

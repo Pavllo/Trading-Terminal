@@ -4,11 +4,11 @@ import { pathToFileURL } from 'node:url';
 import type { Bar, SymbolInfo, Tick, Timeframe } from '../shared/protocol.ts';
 import { CROSSES, MAJORS } from '../shared/markets.ts';
 import { ruleOffset } from '../shared/time.ts';
-import { demoBars, demoTick, openTime, periodOpen, type DemoMarket } from '../server/demo.ts';
+import { demoBars, demoBook, demoTick, demoTicks, openTime, periodOpen, type DemoMarket } from '../server/demo.ts';
 
 const contract = (name: string, m: DemoMarket, extra: Partial<SymbolInfo> = {}): [string, { m: DemoMarket; info: SymbolInfo }] => [
   name,
-  { m, info: { name, base: m.base, profit: m.quote, calcMode: 0, tradeMode: 4, digits: m.digits, description: `${m.base} vs ${m.quote}`, path: `Forex\\${name}`, ...extra } },
+  { m, info: { name, base: m.base, profit: m.quote, calcMode: 0, tradeMode: 4, digits: m.digits, description: `${m.base} vs ${m.quote}`, path: `Forex\\${name}`, contract: 100_000, lotStep: 0.01, ...extra } },
 ];
 
 /** A broker with a ".a" suffix, two GBP/USD contracts, no NZD/CHF, gold, a share called GOLD, and Nasdaq. */
@@ -18,10 +18,22 @@ export function fixtureSymbols(): Map<string, { m: DemoMarket; info: SymbolInfo 
   return new Map([
     ...list,
     contract('GBPUSD.raw', { base: 'GBP', quote: 'USD', digits: 5 }, { description: 'GBP vs USD, raw spread' }),
-    contract('XAUUSD.a', { base: 'XAU', quote: 'USD', digits: 2 }, { calcMode: 2, description: 'Gold vs US Dollar' }),
-    contract('GOLD', { base: 'USD', quote: 'USD', digits: 2 }, { calcMode: 32, description: 'Barrick Gold Corp' }),
-    contract('USTEC', { base: 'NDX', quote: 'USD', digits: 1 }, { base: 'USD', calcMode: 3, description: 'US Tech 100 Index' }),
+    contract('XAUUSD.a', { base: 'XAU', quote: 'USD', digits: 2 }, { calcMode: 2, description: 'Gold vs US Dollar', path: 'Metals\\XAUUSD.a', contract: 100 }),
+    contract('GOLD', { base: 'USD', quote: 'USD', digits: 2 }, { calcMode: 32, description: 'Barrick Gold Corp', path: 'Stocks\\GOLD', contract: 1 }),
+    contract('USTEC', { base: 'NDX', quote: 'USD', digits: 1 }, { base: 'USD', calcMode: 3, description: 'US Tech 100 Index', path: 'Indices\\USTEC', contract: 1 }),
   ]);
+}
+
+/** A deposit and forty invented trades over the last three months. */
+function pastDeals(now: number): (string | number)[][] {
+  const deals: (string | number)[][] = [[1, 0, now - 100 * 86400, 2, 0, '', 0, 0, 0, 0, 100000, 0, 0, 'Deposit']];
+  for (let i = 0; i < 40; i++) {
+    const at = now - (95 - i * 2.3) * 86400, buy = i % 3 !== 0, won = (i * 7) % 5 > 1, lots = [0.5, 1, 0.3][i % 3]!, entry = 1.08 + (i % 11) * 0.0011, move = (won ? 0.0024 : -0.0017) * (1 + (i % 4) * 0.2) * (buy ? 1 : -1);
+    const profit = Math.round(move * (buy ? 1 : -1) * lots * 1e5 * 100) / 100, sl = entry - (buy ? 1 : -1) * 0.002, tp = entry + (buy ? 1 : -1) * 0.004;
+    deals.push([100 + i * 2, 900 + i, Math.floor(at), buy ? 0 : 1, 0, i % 4 ? 'EURUSD.a' : 'GBPUSD.a', lots, entry.toFixed(5), -1.5, 0, 0, sl.toFixed(5), tp.toFixed(5), '']);
+    deals.push([101 + i * 2, 900 + i, Math.floor(at + 5400 * (1 + (i % 9))), buy ? 1 : 0, 1, i % 4 ? 'EURUSD.a' : 'GBPUSD.a', lots, (entry + move).toFixed(5), -1.5, i % 9 > 6 ? -2.1 : 0, profit, sl.toFixed(5), tp.toFixed(5), '']);
+  }
+  return deals;
 }
 
 export class FixtureEa {
@@ -41,6 +53,9 @@ export class FixtureEa {
   /** Pause between polls. The real EA uses a 100 ms timer. */
   pace = 5;
   failWith: string | null = null;
+  version = '1.20';
+  /** Deals of the account, as the EA would send them, without the leading "D". */
+  deals: (string | number)[][] = pastDeals(Math.floor(Date.now() / 1000));
   jobs: string[][] = [];
   sentBars = 0;
   lastReply = '';
@@ -66,7 +81,7 @@ export class FixtureEa {
   }
 
   async exchange(signal?: AbortSignal): Promise<boolean> {
-    const head = ['PULSE', '1', this.session, this.server, 'Fixture Markets Ltd', this.connected ? 1 : 0, Math.floor(this.now()), 'fixture', 0].join('\t');
+    const head = ['PULSE', '1', this.session, this.server, 'Fixture Markets Ltd', this.connected ? 1 : 0, Math.floor(this.now()), this.version, 0].join('\t');
     const body = `${head}\n${this.outbox}`;
     this.outbox = '';
     const res = await fetch(`${this.url}/bridge`, { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-Pulse-Bridge': '1' }, body, signal: signal ?? null });
@@ -88,9 +103,20 @@ export class FixtureEa {
     if (this.failWith) return `FAIL\t${id}\t${this.failWith}\t\n`;
     const rows: string[] = [];
     if (command === 'SYMBOLS') {
-      for (const { info: s } of this.symbols.values()) rows.push(['S', s.name, s.base, s.profit, s.calcMode, s.tradeMode, s.digits, s.description, s.path].join('\t'));
+      for (const { info: s } of this.symbols.values()) rows.push(['S', s.name, s.base, s.profit, s.calcMode, s.tradeMode, s.digits, s.description, s.path, s.contract, s.lotStep].join('\t'));
     } else if (command === 'QUOTES') {
       for (const s of f.slice(2)) if (this.symbols.has(s)) rows.push(this.tickRow(s));
+    } else if (command === 'BOOK') {
+      const known = this.symbols.get(symbol);
+      if (!known) return `FAIL\t${id}\tSYMBOL\t${symbol}\n`;
+      rows.push(this.tickRow(symbol));
+      // Gold has no depth here, as at many brokers.
+      if (known.m.base !== 'XAU') for (const l of demoBook(known.m, symbol, this.now())) rows.push(['K', l.side, l.price.toFixed(known.m.digits), l.volume.toFixed(2)].join('\t'));
+    } else if (command === 'TICKS') {
+      const { ticks, complete } = demoTicks(this.symbols.get(symbol)!.m, symbol, Number(tf), Math.min(Number(mode), this.now() * 1000));
+      rows.push(`I\t${complete ? 1 : 0}`, ...ticks.map((t) => ['X', ...t].join('\t')));
+    } else if (command === 'DEALS') {
+      rows.push('A\t5001\tUSD\t101250.40\t101250.40', ...this.deals.map((d) => ['D', ...d].join('\t')));
     } else if (command === 'BARS') {
       const known = this.symbols.get(symbol);
       if (!known) return `FAIL\t${id}\tSYMBOL\t${symbol}\n`;

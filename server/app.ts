@@ -49,6 +49,13 @@ async function api(path: string, params: URLSearchParams, source: MarketData, si
     const list = params.getAll('symbol').slice(0, 60).map(symbolParam);
     return { quotes: list.length ? await source.quotes(list, signal) : [], status: source.status() };
   }
+  const symbol = () => symbolParam(params.get('symbol')), MSC = 32_503_680_000_000;
+  if (path === 'book') { const s = symbol(); return { symbol: s, ...(await source.book(s, signal)), status: source.status() }; }
+  if (path === 'ticks') {
+    const s = symbol(), from = intParam(params.get('from'), 0, MSC), until = intParam(params.get('until'), MSC, MSC);
+    return { symbol: s, ...(await source.ticks(s, from, until, signal)), status: source.status() };
+  }
+  if (path === 'deals') return { ...(await source.deals(intParam(params.get('from'), 0, MSC / 1000), intParam(params.get('until'), MSC / 1000, MSC / 1000), signal)), status: source.status() };
   if (path === 'updates') {
     // The newest candles of several charts at once. One that fails does not affect the others.
     return Promise.all(params.getAll('chart').slice(0, 200).map(async (text) => {
@@ -131,7 +138,7 @@ export function createApp({ bridge = new Bridge(), demo = new Demo(), copier = n
       }
     } catch (e) {
       const error = failure(e, source.status());
-      json({ offline: 503, timeout: 504, mt5: 502, 'bad-request': 400 }[error.error], error);
+      json({ offline: 503, timeout: 504, mt5: 502, 'old-ea': 501, 'bad-request': 400 }[error.error], error);
     }
   });
 }

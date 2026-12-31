@@ -15,6 +15,7 @@ import './replay.ts';
 import { chooseContract } from './status.ts';
 import { settings } from './store.ts';
 import './templates.ts';
+import './trade.ts';
 import { toVela } from './theme.ts';
 import { firstTheme, paintCandles, paintVolume } from './themes.ts';
 import './alerts.ts';

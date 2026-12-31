@@ -41,6 +41,10 @@ export interface SymbolInfo {
   digits: number;
   description: string;
   path: string;
+  /** Units in one lot. 0 when the EA is older than 1.20 and does not report it. */
+  contract: number;
+  /** Smallest change of a trade's size, in lots. */
+  lotStep: number;
 }
 
 export interface PeriodOpen {
@@ -60,6 +64,8 @@ export interface Status {
   serverTime: number | null;
   /** Broker clock minus UTC, in seconds, rounded to 15 minutes. */
   offset: number | null;
+  /** Version of PulseBridge.mq5, "" before the first poll. Depth, ticks and the account history need 1.20. */
+  ea: string;
 }
 
 export interface BarsReply {
@@ -84,8 +90,59 @@ export interface SymbolsReply {
   status: Status;
 }
 
+/** One price level of the order book. */
+export interface BookLevel {
+  side: 'buy' | 'sell';
+  price: number;
+  /** Lots offered. */
+  volume: number;
+}
+export interface BookReply {
+  symbol: string;
+  /** Highest price first. Empty when the broker does not publish depth for this symbol. */
+  levels: BookLevel[];
+  tick: Tick | null;
+  status: Status;
+}
+
+/** [broker time in ms, bid, ask, last, volume, flags]. Forex has no last price or volume. Flags are MT5's TICK_FLAG values. */
+export type RawTick = [time: number, bid: number, ask: number, last: number, volume: number, flags: number];
+export interface TicksReply {
+  symbol: string;
+  ticks: RawTick[];
+  /** False when more ticks follow after the last one in this reply. */
+  complete: boolean;
+  status: Status;
+}
+
+/** One executed deal from the account history. */
+export interface Deal {
+  ticket: string;
+  position: string;
+  /** Broker clock, in seconds. */
+  time: number;
+  /** ENUM_DEAL_TYPE: 0 buy, 1 sell, 2 balance, others are fees and corrections. */
+  type: number;
+  /** ENUM_DEAL_ENTRY: 0 in, 1 out, 2 reversal, 3 closed by an opposite position. */
+  entry: number;
+  symbol: string;
+  volume: number;
+  price: number;
+  commission: number;
+  swap: number;
+  profit: number;
+  sl: number;
+  tp: number;
+  comment: string;
+}
+export interface DealsReply {
+  account: { login: string; currency: string; balance: number; equity: number } | null;
+  deals: Deal[];
+  status: Status;
+}
+
 export interface ApiError {
-  error: 'offline' | 'timeout' | 'mt5' | 'bad-request';
+  error: 'offline' | 'timeout' | 'mt5' | 'old-ea' | 'bad-request';
   message: string;
   status: Status;
 }

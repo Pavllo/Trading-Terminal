@@ -10,9 +10,9 @@ for ea in PulseBridge PulseLead PulseFollower; do
     # MQL5 allows calling functions before they are defined, so collect prototypes first.
     sed -E -e '/^#property/d' -e 's/"([^"\\]|\\.)*"/string(&)/g' \
       -e 's/^input +([A-Za-z_]+) +([A-Za-z]+) *= *([^;]+);/\1 \2 = (\1)setting("\2", (SETTING_\1)(\3));/' \
-      -e 's/const ([A-Za-z]+) &([A-Za-z_]+)\[\]/const Array<\1> \&\2/g' \
-      -e 's/([A-Za-z]+) &([A-Za-z_]+)\[\]/Array<\1> \&\2/g' \
-      -e 's/([A-Za-z]+) +([A-Za-z_]+)\[\]/Array<\1> \2/g' "$src" > build/$ea.body
+      -e 's/const ([A-Za-z_]+) &([A-Za-z_]+)\[\]/const Array<\1> \&\2/g' \
+      -e 's/([A-Za-z_]+) &([A-Za-z_]+)\[\]/Array<\1> \&\2/g' \
+      -e 's/([A-Za-z_]+) +([A-Za-z_]+)\[\]/Array<\1> \2/g' "$src" > build/$ea.body
     echo 'typedef string SETTING_string; typedef double SETTING_double; typedef long SETTING_long; typedef int SETTING_int; typedef bool SETTING_bool; typedef int SETTING_ENUM_SIZING;'
     awk '/^(int|void|bool|string|double|long|uint|ENUM_ORDER_TYPE_FILLING) [A-Za-z]+\(.*\)$/ {print $0 ";"}' build/$ea.body
     echo 'extern string g_note;'

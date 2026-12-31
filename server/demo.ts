@@ -1,6 +1,6 @@
 // Simulated market for the "Try demo" button and for the test fixture. Prices are a pure function of
 // symbol and time, so every timeframe and every reload agrees without storing anything.
-import { TF_SECONDS, type Bar, type PeriodOpen, type Status, type SymbolInfo, type Tick, type Timeframe } from '../shared/protocol.ts';
+import { TF_SECONDS, type Bar, type BookLevel, type PeriodOpen, type RawTick, type Status, type SymbolInfo, type Tick, type Timeframe } from '../shared/protocol.ts';
 import { CROSSES, MAJORS } from '../shared/markets.ts';
 import { ruleOffset } from '../shared/time.ts';
 import { BridgeError, type BarsQuery, type BarsResult, type MarketData } from './bridge.ts';
@@ -98,6 +98,33 @@ export function demoTick(m: DemoMarket, symbol: string, now: number): Tick {
   return { symbol, bid, ask: Number((bid + spread).toFixed(m.digits)), timeMsc: at * 1000, digits: m.digits };
 }
 
+/** Simulated ticks: the price once per second, and quiet seconds left out. */
+export function demoTicks(m: DemoMarket, symbol: string, from: number, until: number, max = 10_000): { ticks: RawTick[]; complete: boolean } {
+  const ticks: RawTick[] = [], seed = hash(symbol);
+  let t = Math.ceil(from / 1000), last = 0;
+  for (; t * 1000 < until && ticks.length < max; t++) {
+    if (isWeekend(t)) { t = MONDAY + (Math.floor((t - MONDAY) / WEEK) + 1) * WEEK - 1; continue; }
+    if (noise(seed, t) > 0.55) continue;
+    const { bid, ask } = demoTick(m, symbol, t);
+    if (bid === last) continue;
+    last = bid;
+    ticks.push([t * 1000 + Math.round(400 + 390 * noise(seed + 5, t)), bid, ask, 0, 0, 6]);
+  }
+  return { ticks, complete: t * 1000 >= until };
+}
+/** Simulated depth. Round prices attract more orders, and every level breathes a little. */
+export function demoBook(m: DemoMarket, symbol: string, now: number): BookLevel[] {
+  const tick = demoTick(m, symbol, now), step = 10 ** -(m.digits - 1), levels: BookLevel[] = [];
+  for (const [side, from, dir] of [['sell', tick.ask, 1], ['buy', tick.bid, -1]] as const) {
+    for (let i = 0; i < 20; i++) {
+      const index = (dir > 0 ? Math.ceil(from / step - 1e-9) : Math.floor(from / step + 1e-9)) + dir * i, price = Number((index * step).toFixed(m.digits));
+      const size = 3 + 2.2 * i ** 0.6 + (index % 10 === 0 ? 14 : index % 5 === 0 ? 5 : 0);
+      levels.push({ side, price, volume: Number((size * (1 + 0.45 * noise(hash(symbol) + index, Math.floor(now / 3)))).toFixed(1)) });
+    }
+  }
+  return levels.sort((a, b) => b.price - a.price);
+}
+
 const DEMO_MARKETS = new Map([...MAJORS, ...CROSSES].map((m) => [m.id, { base: m.base, quote: m.quote, digits: m.quote === 'JPY' ? 3 : 5 }]));
 
 export class Demo implements MarketData {
@@ -117,13 +144,13 @@ export class Demo implements MarketData {
     return {
       source: 'demo', bridge: 'connected',
       broker: { server: 'Simulated prices', company: 'Pulse demo', connected: true },
-      serverTime: Math.floor(this.now()), offset: ruleOffset({ kind: 'ny' }, utc),
+      serverTime: Math.floor(this.now()), offset: ruleOffset({ kind: 'ny' }, utc), ea: 'demo',
     };
   }
   async symbols(): Promise<SymbolInfo[]> {
     return [...DEMO_MARKETS].map(([name, m]) => ({
       name, base: m.base, profit: m.quote, calcMode: 0, tradeMode: 4, digits: m.digits,
-      description: 'Simulated, not market data', path: 'Demo',
+      description: 'Simulated, not market data', path: 'Demo', contract: 100_000, lotStep: 0.01,
     }));
   }
   async bars(q: BarsQuery): Promise<BarsResult> {
@@ -134,6 +161,12 @@ export class Demo implements MarketData {
     if (q.opens) for (const tf of ['W1', 'MN1'] as const) opens[tf] = periodOpen(m, tf, now);
     return { digits: m.digits, synced: true, bars: demoBars(m, q.tf, now, pick), tick: q.tick ? demoTick(m, q.symbol, now) : null, opens };
   }
+  async book(symbol: string) {
+    const m = this.market(symbol), now = this.now();
+    return { levels: demoBook(m, symbol, now), tick: demoTick(m, symbol, now) };
+  }
+  async ticks(symbol: string, from: number, until: number) { return demoTicks(this.market(symbol), symbol, Math.max(from, DEMO_START * 1000), Math.min(until, this.now() * 1000)); }
+  async deals() { return { account: null, deals: [] }; }
   async quotes(symbols: string[]): Promise<Tick[]> {
     const now = this.now();
     return symbols.map((s) => demoTick(this.market(s), s, now));

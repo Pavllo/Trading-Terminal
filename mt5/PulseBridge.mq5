@@ -3,27 +3,32 @@
 //| Read-only market data bridge for Pulse Charts.                   |
 //|                                                                  |
 //| Attach it to any one chart. It asks the local Pulse Charts       |
-//| service what to read and answers with candles and quotes for     |
-//| any broker symbol and timeframe. It contains no trading calls.   |
+//| service what to read and answers with candles, quotes, ticks and |
+//| the order book for any broker symbol, and with the list of past  |
+//| deals for the journal. It contains no trading calls.             |
 //+------------------------------------------------------------------+
 #property copyright "Pulse Charts"
-#property version   "1.00"
+#property version   "1.20"
 #property description "Read-only market data bridge for Pulse Charts."
 #property description "Allow the address below in Tools > Options > Expert Advisors."
 
 input string InpAddress = "http://127.0.0.1:8424"; // Pulse Charts address
 
 #define PROTOCOL        "1"
-#define EA_VERSION      "1.00"
+#define EA_VERSION      "1.20"
 #define TIMER_MS        100
 #define HTTP_TIMEOUT_MS 5000
 #define RETRY_MS        1000
 #define MAX_BARS        5000
+#define MAX_TICKS       10000
+#define BOOK_IDLE_MS    30000 // stop listening to an order book nobody looks at
 
 string g_session;       // stays the same while the EA is on this chart
 string g_outbox;        // results waiting for the next request
 string g_note;          // last message shown, so the log is not flooded
 ulong  g_retry_at;
+string g_books[];       // order books this EA listens to
+ulong  g_book_used[];
 
 //+------------------------------------------------------------------+
 int OnInit()
@@ -44,6 +49,8 @@ int OnInit()
 void OnDeinit(const int reason)
   {
    EventKillTimer();
+   for(int i = 0; i < ArraySize(g_books); i++)
+      MarketBookRelease(g_books[i]);
    Comment("");
   }
 
@@ -56,6 +63,7 @@ void OnTimer()
    for(int i = 0; i < 4 && !IsStopped(); i++)
       if(!Exchange() || g_outbox == "")
          break;
+   ReleaseIdleBooks();
   }
 
 //+------------------------------------------------------------------+
@@ -128,6 +136,12 @@ void HandleJob(const string line)
       SendQuotes(f, n);
    else if(f[1] == "SYMBOLS")
       SendSymbols(f[0]);
+   else if(f[1] == "BOOK" && n >= 3)
+      SendBook(f[0], f[2]);
+   else if(f[1] == "TICKS" && n >= 5)
+      SendTicks(f[0], f[2], StringToInteger(f[3]), StringToInteger(f[4]));
+   else if(f[1] == "DEALS" && n >= 4)
+      SendDeals(f[0], (datetime)StringToInteger(f[2]), (datetime)StringToInteger(f[3]));
    else
       Fail(f[0], "COMMAND", f[1]);
   }
@@ -219,7 +233,8 @@ void SendQuotes(string &f[], const int n)
   }
 
 //+------------------------------------------------------------------+
-//| Broker symbols that could match a pair, gold, or the Nasdaq 100  |
+//| Every symbol the broker offers, with what is needed to size a    |
+//| practice trade                                                   |
 //+------------------------------------------------------------------+
 void SendSymbols(const string id)
   {
@@ -230,48 +245,157 @@ void SendSymbols(const string id)
       string name = SymbolName(i, false);
       if(SymbolInfoInteger(name, SYMBOL_CUSTOM))
          continue; // made on this computer, not by the broker
-      string base   = SymbolInfoString(name, SYMBOL_CURRENCY_BASE);
-      string profit = SymbolInfoString(name, SYMBOL_CURRENCY_PROFIT);
-      string about  = SymbolInfoString(name, SYMBOL_DESCRIPTION);
-      bool pair = base != profit && IsMajorCurrency(base) && IsMajorCurrency(profit);
-      if(!pair && !IsGoldOrNasdaq(name) && !IsGoldOrNasdaq(about))
-         continue;
-      rows += "S\t" + Clean(name) + "\t" + Clean(base) + "\t" + Clean(profit)
+      rows += "S\t" + Clean(name)
+             + "\t" + Clean(SymbolInfoString(name, SYMBOL_CURRENCY_BASE))
+             + "\t" + Clean(SymbolInfoString(name, SYMBOL_CURRENCY_PROFIT))
              + "\t" + IntegerToString(SymbolInfoInteger(name, SYMBOL_TRADE_CALC_MODE))
              + "\t" + IntegerToString(SymbolInfoInteger(name, SYMBOL_TRADE_MODE))
              + "\t" + IntegerToString(SymbolInfoInteger(name, SYMBOL_DIGITS))
-             + "\t" + Clean(about) + "\t" + Clean(SymbolInfoString(name, SYMBOL_PATH)) + "\n";
+             + "\t" + Clean(SymbolInfoString(name, SYMBOL_DESCRIPTION))
+             + "\t" + Clean(SymbolInfoString(name, SYMBOL_PATH))
+             + "\t" + DoubleToString(SymbolInfoDouble(name, SYMBOL_TRADE_CONTRACT_SIZE), 4)
+             + "\t" + DoubleToString(SymbolInfoDouble(name, SYMBOL_VOLUME_STEP), 4) + "\n";
      }
    g_outbox += rows + "END\t" + id + "\n";
   }
 
-bool IsMajorCurrency(const string currency)
+//+------------------------------------------------------------------+
+//| Order book. Many forex brokers do not publish one: the reply is  |
+//| then empty, which is not an error.                               |
+//+------------------------------------------------------------------+
+void SendBook(const string id, const string symbol)
   {
-   return(StringLen(currency) == 3 && StringFind("EUR GBP USD JPY CHF AUD CAD NZD", currency) >= 0);
+   if(!SymbolSelect(symbol, true))
+     {
+      Fail(id, "SYMBOL", symbol);
+      return;
+     }
+   int at = -1;
+   for(int i = 0; i < ArraySize(g_books); i++)
+      if(g_books[i] == symbol)
+         at = i;
+   if(at < 0 && MarketBookAdd(symbol))
+     {
+      at = ArraySize(g_books);
+      ArrayResize(g_books, at + 1);
+      ArrayResize(g_book_used, at + 1);
+      g_books[at] = symbol;
+     }
+   string rows = "BEGIN\t" + id + "\n" + TickRow(symbol);
+   if(at >= 0)
+     {
+      g_book_used[at] = GetTickCount64();
+      MqlBookInfo book[];
+      int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+      if(MarketBookGet(symbol, book))
+         for(int i = 0; i < ArraySize(book); i++)
+           {
+            bool sell = book[i].type == BOOK_TYPE_SELL || book[i].type == BOOK_TYPE_SELL_MARKET;
+            double volume = book[i].volume_real > 0 ? book[i].volume_real : (double)book[i].volume;
+            rows += "K\t" + (sell ? "sell" : "buy") + "\t" + DoubleToString(book[i].price, digits) + "\t" + DoubleToString(volume, 2) + "\n";
+           }
+     }
+   g_outbox += rows + "END\t" + id + "\n";
   }
 
-bool IsGoldOrNasdaq(const string text)
+void ReleaseIdleBooks()
   {
-   string upper = text;
-   StringToUpper(upper);
-   string words[] = {"XAU", "GOLD", "NAS", "NDX", "NQ", "USTEC", "US100", "US 100", "US TECH"};
-   for(int i = 0; i < ArraySize(words); i++)
-      if(StringFind(upper, words[i]) >= 0)
-         return(true);
-   return(false);
+   for(int i = ArraySize(g_books) - 1; i >= 0; i--)
+     {
+      if(GetTickCount64() - g_book_used[i] < BOOK_IDLE_MS)
+         continue;
+      MarketBookRelease(g_books[i]);
+      int last = ArraySize(g_books) - 1;
+      g_books[i] = g_books[last];
+      g_book_used[i] = g_book_used[last];
+      ArrayResize(g_books, last);
+      ArrayResize(g_book_used, last);
+     }
+  }
+
+//+------------------------------------------------------------------+
+//| Ticks from one moment up to another, both in milliseconds        |
+//+------------------------------------------------------------------+
+void SendTicks(const string id, const string symbol, const long from, const long until)
+  {
+   if(!SymbolSelect(symbol, true))
+     {
+      Fail(id, "SYMBOL", symbol);
+      return;
+     }
+   MqlTick ticks[];
+   ResetLastError();
+   int copied = CopyTicks(symbol, ticks, COPY_TICKS_ALL, (ulong)from, MAX_TICKS);
+   if(copied < 0)
+     {
+      Fail(id, IntegerToString(GetLastError()), "ticks");
+      return;
+     }
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS), sent = 0;
+   string rows = "";
+   for(int i = 0; i < copied && ticks[i].time_msc < until; i++)
+     {
+      rows += "X\t" + IntegerToString(ticks[i].time_msc)
+             + "\t" + DoubleToString(ticks[i].bid, digits)
+             + "\t" + DoubleToString(ticks[i].ask, digits)
+             + "\t" + DoubleToString(ticks[i].last, digits)
+             + "\t" + DoubleToString(ticks[i].volume_real, 2)
+             + "\t" + IntegerToString(ticks[i].flags) + "\n";
+      sent++;
+     }
+   // A full page that did not reach the end means that there is more.
+   bool complete = copied < MAX_TICKS || sent < copied;
+   g_outbox += "BEGIN\t" + id + "\nI\t" + (complete ? "1" : "0") + "\n" + rows + "END\t" + id + "\n";
+  }
+
+//+------------------------------------------------------------------+
+//| Past deals of this account, for the journal                      |
+//+------------------------------------------------------------------+
+void SendDeals(const string id, const datetime from, const datetime until)
+  {
+   if(!HistorySelect(from, until))
+     {
+      Fail(id, IntegerToString(GetLastError()), "history");
+      return;
+     }
+   string rows = "BEGIN\t" + id + "\nA\t" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN))
+                 + "\t" + Clean(AccountInfoString(ACCOUNT_CURRENCY))
+                 + "\t" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2)
+                 + "\t" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "\n";
+   int total = HistoryDealsTotal();
+   for(int i = 0; i < total; i++)
+     {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0)
+         continue;
+      rows += "D\t" + IntegerToString((long)deal)
+             + "\t" + IntegerToString(HistoryDealGetInteger(deal, DEAL_POSITION_ID))
+             + "\t" + IntegerToString(HistoryDealGetInteger(deal, DEAL_TIME))
+             + "\t" + IntegerToString(HistoryDealGetInteger(deal, DEAL_TYPE))
+             + "\t" + IntegerToString(HistoryDealGetInteger(deal, DEAL_ENTRY))
+             + "\t" + Clean(HistoryDealGetString(deal, DEAL_SYMBOL))
+             + "\t" + DoubleToString(HistoryDealGetDouble(deal, DEAL_VOLUME), 4)
+             + "\t" + DoubleToString(HistoryDealGetDouble(deal, DEAL_PRICE), 6)
+             + "\t" + DoubleToString(HistoryDealGetDouble(deal, DEAL_COMMISSION) + HistoryDealGetDouble(deal, DEAL_FEE), 2)
+             + "\t" + DoubleToString(HistoryDealGetDouble(deal, DEAL_SWAP), 2)
+             + "\t" + DoubleToString(HistoryDealGetDouble(deal, DEAL_PROFIT), 2)
+             + "\t" + DoubleToString(HistoryDealGetDouble(deal, DEAL_SL), 6)
+             + "\t" + DoubleToString(HistoryDealGetDouble(deal, DEAL_TP), 6)
+             + "\t" + Clean(HistoryDealGetString(deal, DEAL_COMMENT)) + "\n";
+     }
+   g_outbox += rows + "END\t" + id + "\n";
   }
 
 bool ParseTimeframe(const string name, ENUM_TIMEFRAMES &tf)
   {
-   if(name == "M1")  { tf = PERIOD_M1;  return(true); }
-   if(name == "M5")  { tf = PERIOD_M5;  return(true); }
-   if(name == "M15") { tf = PERIOD_M15; return(true); }
-   if(name == "M30") { tf = PERIOD_M30; return(true); }
-   if(name == "H1")  { tf = PERIOD_H1;  return(true); }
-   if(name == "H4")  { tf = PERIOD_H4;  return(true); }
-   if(name == "D1")  { tf = PERIOD_D1;  return(true); }
-   if(name == "W1")  { tf = PERIOD_W1;  return(true); }
-   if(name == "MN1") { tf = PERIOD_MN1; return(true); }
+   ENUM_TIMEFRAMES all[] = {PERIOD_M1, PERIOD_M2, PERIOD_M3, PERIOD_M4, PERIOD_M5, PERIOD_M6, PERIOD_M10, PERIOD_M12, PERIOD_M15, PERIOD_M20, PERIOD_M30,
+                            PERIOD_H1, PERIOD_H2, PERIOD_H3, PERIOD_H4, PERIOD_H6, PERIOD_H8, PERIOD_H12, PERIOD_D1, PERIOD_W1, PERIOD_MN1};
+   for(int i = 0; i < ArraySize(all); i++)
+      if("PERIOD_" + name == EnumToString(all[i]))
+        {
+         tf = all[i];
+         return(true);
+        }
    return(false);
   }
 

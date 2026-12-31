@@ -2,7 +2,7 @@
 //
 // Request body and reply are lines of tab-separated fields, because MQL5 has no JSON parser.
 // The format is documented in README.md under "Bridge protocol".
-import { isTimeframe, type Bar, type PeriodOpen, type Status, type SymbolInfo, type Tick, type Timeframe } from '../shared/protocol.ts';
+import { isTimeframe, type Bar, type BookLevel, type Deal, type DealsReply, type PeriodOpen, type RawTick, type Status, type SymbolInfo, type Tick, type Timeframe } from '../shared/protocol.ts';
 
 export const PROTOCOL_VERSION = '1';
 
@@ -29,10 +29,15 @@ export interface MarketData {
   symbols(signal?: AbortSignal): Promise<SymbolInfo[]>;
   bars(query: BarsQuery, signal?: AbortSignal): Promise<BarsResult>;
   quotes(symbols: string[], signal?: AbortSignal): Promise<Tick[]>;
+  book(symbol: string, signal?: AbortSignal): Promise<{ levels: BookLevel[]; tick: Tick | null }>;
+  /** Ticks from one moment up to another, in milliseconds of the broker clock. */
+  ticks(symbol: string, from: number, until: number, signal?: AbortSignal): Promise<{ ticks: RawTick[]; complete: boolean }>;
+  /** Past deals, times in seconds of the broker clock. */
+  deals(from: number, until: number, signal?: AbortSignal): Promise<Pick<DealsReply, 'account' | 'deals'>>;
 }
 
 export class BridgeError extends Error {
-  readonly kind: 'offline' | 'timeout' | 'mt5';
+  readonly kind: 'offline' | 'timeout' | 'mt5' | 'old-ea';
   constructor(kind: BridgeError['kind'], message: string) {
     super(message);
     this.kind = kind;
@@ -73,6 +78,7 @@ export class Bridge implements MarketData {
   private sentHistory = false;
   private release: (() => void) | null = null;
   private broker: Status['broker'] = null;
+  private ea = '';
   private clock: { server: number; at: number } | null = null;
   private readonly holdMs: number;
   private readonly lostMs: number;
@@ -98,6 +104,7 @@ export class Bridge implements MarketData {
       broker: this.broker,
       serverTime: serverTime === null ? null : Math.floor(serverTime),
       offset: serverTime === null ? null : Math.round((serverTime - now / 1000) / 900) * 900,
+      ea: this.ea,
     };
   }
 
@@ -106,7 +113,7 @@ export class Bridge implements MarketData {
     return rows.filter((r) => r[0] === 'S').map((r) => ({
       name: r[1] ?? '', base: r[2] ?? '', profit: r[3] ?? '',
       calcMode: num(r[4]), tradeMode: num(r[5]), digits: num(r[6]),
-      description: r[7] ?? '', path: r[8] ?? '',
+      description: r[7] ?? '', path: r[8] ?? '', contract: num(r[9] ?? '0'), lotStep: num(r[10] ?? '0.01'),
     }));
   }
 
@@ -134,10 +141,42 @@ export class Bridge implements MarketData {
     return rows.filter((r) => r[0] === 'T').map(parseTick);
   }
 
+  async book(symbol: string, signal?: AbortSignal) {
+    this.requireNew();
+    const { rows } = await this.run(`BOOK\t${symbol}`, { urgent: true }, signal);
+    const tick = rows.find((r) => r[0] === 'T');
+    const levels = rows.filter((r) => r[0] === 'K').map((r): BookLevel => ({ side: r[1] === 'sell' ? 'sell' : 'buy', price: num(r[2]), volume: num(r[3]) }));
+    return { levels: levels.sort((a, b) => b.price - a.price), tick: tick ? parseTick(tick) : null };
+  }
+  async ticks(symbol: string, from: number, until: number, signal?: AbortSignal) {
+    this.requireNew();
+    const { rows } = await this.run(['TICKS', symbol, from, until].join('\t'), { slow: true }, signal);
+    return {
+      complete: rows.find((r) => r[0] === 'I')?.[1] !== '0',
+      ticks: rows.filter((r) => r[0] === 'X').map((r): RawTick => [num(r[1]), num(r[2]), num(r[3]), num(r[4]), num(r[5]), num(r[6])]),
+    };
+  }
+  async deals(from: number, until: number, signal?: AbortSignal) {
+    this.requireNew();
+    const { rows } = await this.run(['DEALS', from, until].join('\t'), { slow: true }, signal);
+    const a = rows.find((r) => r[0] === 'A');
+    return {
+      account: a ? { login: a[1] ?? '', currency: a[2] ?? '', balance: num(a[3]), equity: num(a[4]) } : null,
+      deals: rows.filter((r) => r[0] === 'D').map((r): Deal => ({
+        ticket: r[1] ?? '', position: r[2] ?? '', time: num(r[3]), type: num(r[4]), entry: num(r[5]), symbol: r[6] ?? '', volume: num(r[7]), price: num(r[8]),
+        commission: num(r[9]), swap: num(r[10]), profit: num(r[11]), sl: num(r[12]), tp: num(r[13]), comment: r[14] ?? '',
+      })),
+    };
+  }
+  /** The candles of an older EA keep working; only what it cannot do is refused. */
+  private requireNew(): void {
+    if (/^1\.[01]/.test(this.ea)) throw new BridgeError('old-ea', `This needs a newer PulseBridge.mq5. MT5 is running version ${this.ea}. Copy the new file into MQL5/Experts and compile it again.`);
+  }
+
   /** Handles one poll from the EA and resolves with the reply text. */
   async poll(body: string, closed?: AbortSignal): Promise<string> {
     const lines = body.replace(/\0+$/, '').split('\n');
-    const [magic, version, session, server, company, connected, serverTime] = (lines[0] ?? '').split('\t');
+    const [magic, version, session, server, company, connected, serverTime, ea] = (lines[0] ?? '').split('\t');
     if (magic !== 'PULSE' || !session) return 'ERROR\tNot a Pulse Bridge request\n';
     if (version !== PROTOCOL_VERSION) return `ERROR\tUpdate PulseBridge.mq5: the service expects protocol ${PROTOCOL_VERSION}\n`;
 
@@ -145,6 +184,7 @@ export class Bridge implements MarketData {
     if (this.session && this.session !== session && alive) return 'WAIT\n';
     this.session = session;
     this.lastSeen = Date.now();
+    this.ea = ea ?? '';
     this.broker = { server: server ?? '', company: company ?? '', connected: connected === '1' };
     const clock = Number(serverTime);
     if (clock > 0) this.clock = { server: clock, at: Date.now() };
@@ -265,6 +305,8 @@ function parseTick(r: string[]): Tick {
 function describeFailure(code: string, detail: string): string {
   if (code === '4401' || code === '4403') return 'MT5 has no history for this chart yet. It is probably still downloading.';
   if (code === 'SYMBOL') return `Your broker does not provide ${detail}.`;
+  if (detail === 'ticks') return `MT5 has no ticks for this time (error ${code}).`;
+  if (detail === 'history') return `MT5 could not read the account history (error ${code}).`;
   if (code === '0') return 'MT5 returned no candles for this chart yet.';
   return `MT5 could not read this chart (error ${code}${detail ? `, ${detail}` : ''}).`;
 }

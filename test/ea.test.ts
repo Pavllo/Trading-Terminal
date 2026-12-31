@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createApp } from '../server/app.ts';
 import { createRequest, type Request } from '../src/api.ts';
-import type { BarsReply, CopierStatus, Status, SymbolsReply } from '../shared/protocol.ts';
+import type { BarsReply, BookReply, CopierStatus, DealsReply, Status, SymbolsReply, TicksReply } from '../shared/protocol.ts';
 
 const shim = new URL('./ea-shim/', import.meta.url).pathname;
 const compiler = spawnSync('c++', ['--version']).status === 0;
@@ -65,7 +65,8 @@ describe('Expert Advisor sources', { skip: !compiler && 'no C++ compiler', concu
       assert.equal(status.broker!.server, 'FundingPips2-SIM');
       assert.equal(status.offset, 7200);
       const { symbols } = await s.request<SymbolsReply>('symbols', 'live', {});
-      assert.deepEqual(symbols.map((x) => x.name), ['EURUSD.a', 'USDJPY', 'XAUUSD', 'NDX100']); // no share, no custom symbol
+      assert.deepEqual(symbols.map((x) => x.name), ['EURUSD.a', 'USDJPY', 'XAUUSD', 'NDX100', 'AAPL']); // everything but the custom symbol
+      assert.deepEqual([symbols[2]!.contract, symbols[3]!.lotStep], [100, 0.1]);
       assert.equal(symbols[0]!.description, 'Euro vs US Dollar'); // a tab in the description does no harm
       for (const [symbol, tf, digits] of [['EURUSD.a', 'M15', 5], ['USDJPY', 'H4', 3], ['XAUUSD', 'D1', 2]] as const) {
         const r = await s.request<BarsReply>('bars', 'live', { symbol, tf, count: 500, opens: 1 });
@@ -84,6 +85,29 @@ describe('Expert Advisor sources', { skip: !compiler && 'no C++ compiler', concu
         assert.equal(end.bars.length, 0); // past the oldest candle is an empty page, not an error
       }
       await assert.rejects(s.request('bars', 'live', { symbol: 'NOPE', tf: 'M1' }), /does not provide NOPE/);
+      for (const tf of ['M2', 'M10', 'H3', 'H12']) assert.equal((await s.request<BarsReply>('bars', 'live', { symbol: 'USDJPY', tf, count: 5 })).bars.length, 5, tf);
+    } finally { ea.kill(); await s.end(); }
+  });
+
+  test('PulseBridge sends depth, ticks and past deals', async () => {
+    const s = await service();
+    const ea = new Terminal('PulseBridge', s.url);
+    try {
+      await ea.until((x) => x.note.startsWith('connected'), 'connect');
+      const book = await s.request<BookReply>('book', 'live', { symbol: 'EURUSD' });
+      assert.deepEqual(book.levels.map((l) => [l.side, l.price, l.volume]), [['sell', 1.08441, 7], ['sell', 1.0844, 2.5], ['buy', 1.0843, 4], ['buy', 1.08429, 9]]);
+      assert.deepEqual((await s.request<BookReply>('book', 'live', { symbol: 'XAUUSD' })).levels, []); // no depth is not an error
+      const now = book.status.serverTime!, from = (now - 60) * 1000;
+      const { ticks, complete } = await s.request<TicksReply>('ticks', 'live', { symbol: 'EURUSD', from, until: from + 30_000 });
+      assert.equal(complete, true);
+      assert.equal(ticks.length, 30);
+      assert.equal(ticks[0]![0], from);
+      ea.send('open 501 BUY EURUSD 1.0 1.0844 0 0');
+      ea.send('close 501');
+      await ea.state();
+      const past = await s.request<DealsReply>('deals', 'live', {});
+      assert.deepEqual(past.account, { login: '111', currency: 'USD', balance: 100000, equity: 100000 });
+      assert.deepEqual(past.deals.map((d) => [d.position, d.entry, d.commission, d.comment]), [['501', 0, -2.5, 'a note'], ['501', 1, -2.5, 'a note']]);
     } finally { ea.kill(); await s.end(); }
   });
 

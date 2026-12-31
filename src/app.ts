@@ -10,6 +10,8 @@ type Events = {
   watchlist: void;
   alerts: void;
   trades: void;
+  /** A new quote of this symbol. */
+  prices: string;
 };
 
 class App {
