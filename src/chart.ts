@@ -114,7 +114,7 @@ export class PriceChart {
     this.chart.timeScale().subscribeVisibleLogicalRangeChange(() => this.checkEdges());
     // The margin for level labels depends on the width, so a chart at its newest candle settles again.
     this.chart.timeScale().subscribeSizeChange((width) => {
-      if (width !== this.width && this.window()?.latest) this.latest();
+      if (width !== this.width && (!this.width || this.window()?.latest)) this.latest();
       this.width = width;
     });
   }
@@ -214,14 +214,15 @@ export class PriceChart {
 
   latest(): void {
     this.wanted = null;
-    const ts = this.chart.timeScale();
+    const ts = this.chart.timeScale(), width = ts.width();
+    if (!width) return; // not laid out yet; the size change calls this again
+    // The library applies a new spacing with the next frame, so reading it back here would give the old one.
+    let step = ts.options().barSpacing;
     // After zooming far out on another chart, a fresh one would fill only part of the window.
-    const tooWide = ts.options().barSpacing * this.bars.length < ts.width() * 0.9 && this.bars.length > 200;
-    if (tooWide || !this.zoomed) ts.applyOptions({ barSpacing: spacingFor(ts.width()) });
-    const step = ts.options().barSpacing;
-    ts.scrollToPosition(Math.max(MARGIN, this.levels.room(ts.width(), step) / step), false);
+    const tooWide = step * this.bars.length < width * 0.9 && this.bars.length > 200;
+    if (tooWide || !this.zoomed) ts.applyOptions({ barSpacing: (step = spacingFor(width)) });
+    ts.scrollToPosition(Math.max(MARGIN, this.levels.room(width, step) / step), false);
   }
-
   /** Moves the newest candle aside for level labels that were not there before. */
   makeRoom(): void { if (!this.userMoved && !this.wanted) this.latest(); }
   destroy(): void { this.chart.remove(); }
