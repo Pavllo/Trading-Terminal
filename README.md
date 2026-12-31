@@ -10,9 +10,11 @@ can double-click `Pulse Charts.command` instead.
 
 ## Set up once
 
-You need [Node.js](https://nodejs.org) 20.19 or newer and MetaTrader 5. The download already contains a
-production build, so there is nothing to install. If you change the code, run `npm install` and
-`npm run build` first.
+You need [Node.js](https://nodejs.org) 20.19 or newer and MetaTrader 5. The zip download already contains a
+production build, so there is nothing to install. If you got the code from GitHub, or change it, run this once first:
+
+    npm install
+    npm run build
 
 1. **Start Pulse Charts.** Open Terminal (Mac) or PowerShell (Windows) in this folder and run `npm start`.
 2. **Copy the bridge.** In MT5 choose **File > Open Data Folder** and put `mt5/PulseBridge.mq5` in
