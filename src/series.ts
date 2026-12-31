@@ -1,6 +1,6 @@
 // Numbers behind an indicator that is on a chart. The library publishes them for scripts only, so for the
 // built-in ones this reads the chart's own record of them. The library version is pinned for that reason.
-import type { Vela } from '@luxalgo/vela';
+import type { OHLCV, Vela } from '@luxalgo/vela';
 
 export interface Plot { key: string; title: string; points: readonly { time: number; value: number | null }[] }
 interface Record_ { model?: { series?: { id: string; title?: string; points?: { time: number; value: number | null }[] }[] } | null }
@@ -14,3 +14,5 @@ export function plotsOf(chart: Vela, indicatorId: string): Plot[] {
 export function lastTwo(p: Plot): [now: number | null, before: number | null] {
   return [p.points.at(-1)?.value ?? null, p.points.at(-2)?.value ?? null];
 }
+/** The candles a chart holds, oldest first. */
+export const barsOf = (chart: Vela): readonly OHLCV[] => (chart as unknown as { orchestrator?: { bars?: OHLCV[] } }).orchestrator?.bars ?? [];

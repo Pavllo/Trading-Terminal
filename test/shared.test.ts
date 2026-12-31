@@ -4,7 +4,7 @@ import { indexToTime, mergeUpdate, prepend, timeToIndex, updateEma } from '../sh
 import { MAJORS, CROSSES, formatSpread, marketById, resolve, searchMarkets } from '../shared/markets.ts';
 import { brokerToDisplay, brokerToUtc, resolveRule, zoneOffset } from '../shared/time.ts';
 import { PALETTE } from '../shared/lazy.ts';
-import type { Bar, SymbolInfo, Timeframe } from '../shared/protocol.ts';
+import type { Bar, SymbolInfo } from '../shared/protocol.ts';
 import { SKY, stars } from '../shared/sky.ts';
 import { checkTheme, contrast, legible } from '../src/theme.ts';
 import { fixtureSymbols } from './fixture-ea.ts';

@@ -97,7 +97,7 @@ export function askText(title: string, value: string, action: string, run: (text
     const done = () => { const t = input.value.trim(); if (t) { close(); run(t); } };
     input.onkeydown = (e) => { if (e.key === 'Enter') done(); };
     body.append(input, el('div', { class: 'p-actions' }, button('Cancel', close), button(action, done, 'btn primary')));
-    setTimeout(() => input.select(), 50);
+    setTimeout(() => { input.focus(); input.select(); }, 50);
   });
 }
 export function openMenu(at: HTMLElement | MouseEvent, items: (Omit<MenuItemDescriptor, 'submenu'> & { run?: () => void })[]): void {

@@ -7,6 +7,7 @@ import { announce } from './alerts.ts';
 import { app, plain } from './app.ts';
 import { ICONS, button, confirmDialog, el, field, fixed, iconButton, id, openDialog, select, signed, svg, tone } from './dom.ts';
 import { isLeader, onOtherWindow } from './leader.ts';
+import { barsOf } from './series.ts';
 import { begin } from './sky.ts';
 import { keyFor, read, write } from './store.ts';
 import { alpha, legible, mix } from './theme.ts';
@@ -22,6 +23,11 @@ export function commit(): void {
   if (!practice) write(key(), account);
   app.emit('trades', undefined);
 }
+
+/** What the journal wants to see on the charts besides open positions. */
+export const marks: { practice: boolean; list: { symbol: string; side: Side; opened: number; closed: number; price: number; exit: number; profit: number }[] } = { practice: true, list: [] };
+export const practiceAccount = () => account;
+export function deleteTrade(tradeId: string): void { account.trades = account.trades.filter((t) => t.id !== tradeId); commit(); }
 
 // Contracts, prices and currencies
 
@@ -235,6 +241,7 @@ registerSidePanel({
       form.replaceChildren(tabs, ...(ticket.type === 'market' ? [] : [field('Price', input('price', 'Price'))]), el('div', { class: 'field' }, el('span', {}, 'Size'), el('span', { class: 'p-inline' }, amount, unit)),
         level('sl', 'Stop loss'), level('tp', 'Take profit'), ...(ticket.slOn ? [field('Trail the stop at this distance', trail)] : []), note);
       name.textContent = `${app.market.find(app.symbol)?.name ?? app.symbol}`;
+      shownFor = practice;
       banner.textContent = practice ? 'Replay account. It starts again with every replay.' : 'Practice account. Nothing is sent to MetaTrader 5.';
       numbers();
       drawAccount();
@@ -243,12 +250,13 @@ registerSidePanel({
       const a = current(), t = totals(), line = (n: string, v: string, cls = '') => el('div', {}, el('span', {}, n), el('b', { class: `num ${cls}` }, v));
       summary.replaceChildren(line('Balance', `${fixed(a.balance, 2)} ${a.currency}`), line('Equity', `${fixed(t.equity, 2)} ${a.currency}`), line('Open result', money(t.floating, a.currency), tone(t.floating)));
     };
+    let shownFor = practice;
     const name = el('h3'), banner = el('p', { class: 'note' }), summary = el('div', { class: 'facts' });
     body.append(name, banner, el('div', { class: 'sides' }, sell, buy), form, facts, send, el('h4', {}, 'Account'), summary, el('div', { class: 'p-actions start' }, button('Positions', () => showStrip(!strip)), button('Account…', accountDialog)));
     fill = draw;
     let last = app.symbol;
     const market = () => { want(app.symbol); if (last !== app.symbol) { last = app.symbol; ticket.price = ticket.sl = ticket.tp = ''; if (ticket.slOn) suggest('sl'); if (ticket.tpOn) suggest('tp'); } draw(); };
-    const offs = [app.on('market', market), app.on('trades', () => { numbers(); drawAccount(); }), app.on('prices', (s) => { if (s === app.symbol || held(current()).has(s)) { numbers(); drawAccount(); } })];
+    const offs = [app.on('market', market), app.on('trades', () => { if (shownFor !== practice) draw(); else { numbers(); drawAccount(); } }), app.on('prices', (s) => { if (s === app.symbol || held(current()).has(s)) { numbers(); drawAccount(); } })];
     setTimeout(market);
     return { onOpen: draw, destroy: () => offs.forEach((f) => f()) };
   },
@@ -401,8 +409,8 @@ registerRendererLayer({
           if (item.sl !== null) line(item, 'sl', item.sl, `Stop loss  ${at(drag?.item.id === item.id && drag.what === 'sl' ? drag.price : item.sl)}`, bad, true);
           if (item.tp !== null) line(item, 'tp', item.tp, `Take profit  ${at(drag?.item.id === item.id && drag.what === 'tp' ? drag.price : item.tp)}`, good, true);
         }
-        // Where past practice trades began and ended.
-        if (c) for (const t of a.trades.slice(-200)) {
+        // Where past trades began and ended.
+        if (c) for (const t of [...(marks.practice || practice ? a.trades.slice(-200) : []), ...(practice ? [] : marks.list)]) {
           if (t.symbol !== symbol) continue;
           const x1 = coords.timeToX(t.opened), x2 = coords.timeToX(t.closed), y1 = coords.priceToY(t.price, scale, bounds), y2 = coords.priceToY(t.exit, scale, bounds);
           if (x2 < 0 || x1 > coords.width) continue;
@@ -428,7 +436,7 @@ registerRendererLayer({
     };
   },
 });
-const repaint = () => app.ws?.cells().forEach((c) => c.chart.resize());
+export const repaint = () => app.ws?.cells().forEach((c) => c.chart.resize());
 
 registerWidgetAttachment({
   id: 'pulse.trades',
@@ -481,7 +489,7 @@ registerWidgetAttachment({
       held(account).forEach(want);
       setTimeout(() => void catchUp(), 2500);
       const { replay } = app.ws;
-      replay.on('replay:start', () => { practice = newAccount('Replay', account.start, account.currency, account.leverage, account.commission); replayed.clear(); for (const c of app.ws.cells()) { const b = (c.chart as unknown as { controller: { bars: OHLCV[] } }).controller.bars.at(-1); if (b) replayed.set(plain(c.symbol), b); } app.emit('trades', undefined); });
+      replay.on('replay:start', () => { practice = newAccount('Replay', account.start, account.currency, account.leverage, account.commission); replayed.clear(); for (const c of app.ws.cells()) { const b = barsOf(c.chart).at(-1); if (b) replayed.set(plain(c.symbol), b); } app.emit('trades', undefined); });
       replay.on('replay:end', () => { practice = null; replayed.clear(); app.emit('trades', undefined); });
       const listen = (cid: string) => { const cell = app.ws.cell(cid)!; cell.chart.on('bar', (bar) => { if (app.ws.replay.state.active && cell === app.ws.active) onReplayBar(plain(cell.symbol), bar); }); };
       app.ws.cells().forEach((c) => listen(c.id));

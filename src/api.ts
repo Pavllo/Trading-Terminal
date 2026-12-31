@@ -70,7 +70,7 @@ export function pooled(request: Request): Request {
   };
 
   return <T>(path: string, source: Source, params: Params, signal?: AbortSignal): Promise<T> => {
-    if (path !== 'bars') return path === 'symbols' ? turn(() => request<T>(path, source, params, signal), signal) : request<T>(path, source, params, signal);
+    if (path !== 'bars') return path === 'symbols' || path === 'ticks' || path === 'deals' ? turn(() => request<T>(path, source, params, signal), signal) : request<T>(path, source, params, signal);
     if (params.since === undefined) return turn(() => request<T>(path, source, params, signal), signal);
     return new Promise<T>((resolve, reject) => {
       const chart = [params.symbol, params.tf, params.since, params.opens].join('\t');
