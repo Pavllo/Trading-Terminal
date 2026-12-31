@@ -5,7 +5,7 @@ import type { Sky } from '../shared/sky.ts';
 import { app } from './app.ts';
 import { ICONS, button, confirmDialog, el, field, id, pickFile, saveFile, select, svg } from './dom.ts';
 import { loadThemes, saveSettings, saveThemes, settings } from './store.ts';
-import { BUILT_IN, applyToPage, checkTheme, mix, toVela, type Theme } from './theme.ts';
+import { BUILT_IN, canvasOf, applyToPage, checkTheme, mix, toVela, type Theme } from './theme.ts';
 
 type ColorKey = 'ground' | 'text' | 'accent' | 'grid' | 'up' | 'down' | 'upWick' | 'downWick';
 const COLORS: [ColorKey, string][] = [
@@ -40,6 +40,16 @@ export function paintCandles(chart: Vela): void {
   const t = app.theme;
   paintVolume(chart);
   chart.renderer.applyConfig({ candles: { upColor: t.up, downColor: t.down, borderUpColor: t.upWick, borderDownColor: t.downWick, wickUpColor: t.upWick, wickDownColor: t.downWick } });
+}
+/** A workspace comes back with the colours it was saved with. If those belong to another theme, this one takes over. */
+export function adoptTheme(chart: Vela): void {
+  const { layout } = chart.renderer.getConfig() as { layout: { background: string; textColor: string } }, now = canvasOf(app.theme);
+  if (layout.background === now.background && layout.textColor === now.text) return;
+  if (!everything().map(canvasOf).some((c) => c.background === layout.background && c.text === layout.textColor)) return;
+  chart.renderer.applyConfig({
+    layout: { background: now.background, textColor: now.text }, grid: { vertLines: { color: now.grid }, horzLines: { color: now.grid } },
+    priceScale: { borderColor: now.border }, panes: { separatorColor: now.border },
+  });
 }
 let frame = 0;
 export function useTheme(theme: Theme): void {

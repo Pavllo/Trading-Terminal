@@ -23,6 +23,7 @@ export const BUILT_IN: readonly Theme[] = [
   { id: 'mono', name: 'Black and White', ground: '#000000', text: '#e8e8ea', accent: '#fdd835', grid: '#16171b', gridOn: false, up: '#ffffff', down: '#5d606b', upWick: '#ffffff', downWick: '#5d606b', sky: noSky },
   { id: 'teal', name: 'Teal and Silver', ground: '#000000', text: '#e4e6e6', accent: '#6fc0d1', grid: '#14191b', gridOn: false, up: '#3b8595', down: '#a5a5a5', upWick: '#3b8595', downWick: '#a5a5a5', sky: noSky },
   { id: 'pulse', name: 'Pulse', ground: '#11161a', text: '#ece7da', accent: '#f0b64c', grid: '#1b2227', gridOn: true, up: '#4db6a0', down: '#e2705f', upWick: '#4db6a0', downWick: '#e2705f', sky: noSky },
+  { id: 'day', name: 'Daylight', ground: '#ffffff', text: '#1c2026', accent: '#1f63d6', grid: '#eef0f3', gridOn: true, up: '#16937a', down: '#d2414c', upWick: '#16937a', downWick: '#d2414c', sky: noSky },
 ];
 
 type Rgb = [number, number, number];
@@ -50,13 +51,14 @@ export function legible(color: string, ground: string, wanted = 2.2): string {
 }
 
 /** The theme in the form the chart library takes. Its menus, dialogs and axes derive from it. */
+/** The colours around the candles. */
+export const canvasOf = (t: Theme) => ({ background: t.ground, text: mix(t.ground, t.text, 0.72), grid: t.gridOn ? t.grid : 'rgba(0, 0, 0, 0)', border: mix(t.ground, t.text, 0.14) });
 export function toVela(t: Theme) {
   const accent = legible(t.accent, t.ground);
   return createTheme({
     base: isLight(t.ground) ? 'light' : 'dark', accent, radius: 'sm', font: FONT,
     colors: {
-      background: t.ground, text: mix(t.ground, t.text, 0.72), grid: t.gridOn ? t.grid : 'rgba(0, 0, 0, 0)', border: mix(t.ground, t.text, 0.14),
-      up: t.up, down: t.down, accent,
+      ...canvasOf(t), up: t.up, down: t.down, accent,
     },
     tokens: { fg: t.text, 'surface-elev': mix(t.ground, t.text, 0.07) },
   });

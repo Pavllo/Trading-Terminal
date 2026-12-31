@@ -174,10 +174,18 @@ export class MarketSource implements DataProvider {
     const from = range.from === undefined ? -Infinity : this.toBroker(range.from, tf);
     const limit = range.limit ?? (range.from === undefined ? 1000 : 100_000);
     let before = range.to === undefined || range.to >= Date.now() + 6e5 ? null : this.toBroker(range.to, tf);
-    let bars: Bar[] = [], waits = 0;
+    let bars: Bar[] = [], waits = 0, offline = 0;
     while (bars.length < limit) {
       const count = Math.min(PAGE, limit - bars.length);
-      const reply = await this.request<BarsReply>('bars', this.source, { symbol, tf, count, ...(before !== null && { before }) });
+      let reply: BarsReply;
+      try {
+        reply = await this.request<BarsReply>('bars', this.source, { symbol, tf, count, ...(before !== null && { before }) });
+      } catch (e) {
+        // The chart gives up on older candles after one failure, so wait here until MT5 is back.
+        if (before === null || !(e instanceof ApiFailure) || offline++ > 100) throw e;
+        await pause(3000);
+        continue;
+      }
       this.take(reply);
       const older = bars.length ? reply.bars.filter((b) => b[0] < bars[0]![0]) : reply.bars;
       if (older.length < count && !reply.synced && waits < 6) { waits++; await pause(700); continue; }

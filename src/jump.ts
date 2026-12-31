@@ -16,7 +16,7 @@ export async function jump(symbol: string, from: number, to: number): Promise<vo
   await chart.ready();
   await chart.historyComplete();
   const wanted = Math.ceil(far(tf));
-  if (wanted > (chart.market.bars ?? 0)) { await chart.setMarket({ bars: wanted }); await chart.historyComplete(); }
+  if (wanted > barsOf(chart).length) { await chart.setMarket({ bars: wanted }); await chart.historyComplete(); }
   // Counted in candles, because weekends take no space on the chart.
   const bars = barsOf(chart), a = bars.findIndex((b) => b.time + bar > from), b = bars.findLastIndex((x) => x.time <= to), side = Math.max(45, b - a);
   if (a >= 0 && b >= 0) chart.setVisibleRange({ from: bars[Math.max(0, a - side)]!.time, to: bars[b + side]?.time ?? bars.at(-1)!.time + 5 * bar });

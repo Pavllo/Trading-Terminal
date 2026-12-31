@@ -1,4 +1,4 @@
-import { VelaWorkspace, type VelaWorkspaceOptions } from '@luxalgo/vela/workspace';
+import { VelaWorkspace, type ChartCell, type VelaWorkspaceOptions } from '@luxalgo/vela/workspace';
 import { VELA_FRAMES } from '../shared/frames.ts';
 import type { Source } from '../shared/protocol.ts';
 import { ApiFailure } from './api.ts';
@@ -10,9 +10,11 @@ import './sky.ts';
 import './lazy.ts';
 import './capture.ts';
 import './favorites.ts';
+import './layouts.ts';
 import './opens.ts';
 import './orderflow.ts';
 import './replay.ts';
+import { growOnScroll } from './history.ts';
 import { barsOf } from './series.ts';
 import { chooseContract } from './status.ts';
 import { settings } from './store.ts';
@@ -23,7 +25,7 @@ import './book.ts';
 import './pine.ts';
 import './quant.ts';
 import { toVela } from './theme.ts';
-import { firstTheme, paintCandles, paintVolume } from './themes.ts';
+import { adoptTheme, firstTheme, paintCandles, paintVolume } from './themes.ts';
 import './alerts.ts';
 import './watchlist.ts';
 import { openWorkspaces } from './workspaces.ts';
@@ -85,10 +87,16 @@ function start(): void {
   };
   const ws = (app.ws = new VelaWorkspace('#app', options));
   keepDrawings(ws, source);
+  // "/" finds a market. The library has it on the indicators, which move to Cmd or Ctrl and "/".
+  ws.keymap.rebind('indicators.open', 'mod+/');
+  ws.keymap.register({ id: 'pulse.search', keys: '/', label: 'Find a market', run: () => { setTimeout(() => ws.context().openSymbolSearch()); } }); // later, or the key itself is typed into it
+  document.addEventListener('keydown', (e) => { if (e.target === document.body) ws.keymap.handleKeydown(e); }); // before the first click on a chart
   const fresh = storage.get(key) === null;
   const dress = (id: string) => {
     const { chart } = ws.cell(id)!;
     paintCandles(chart);
+    growOnScroll(chart);
+    adoptTheme(chart);
     chart.on('indicator:added', () => paintVolume(chart));
   };
   Object.assign(window, { pulse: app }); // for the browser console
@@ -101,8 +109,11 @@ function start(): void {
   });
   if (fresh) {
     ws.cells().forEach((c) => void addDefaults(c.id));
-    ws.context().togglePanel('pulse.watchlist', true);
+    if (innerWidth >= 900) ws.context().togglePanel('pulse.watchlist', true);
   }
+  const room = new Map<string, number>();
+  adjustRoom(room);
+  ws.on('layout:changed', () => requestAnimationFrame(() => adjustRoom(room)));
   app.emit('market', undefined);
   app.market.onUndecided = (id) => chooseContract(id, app.market.undecided.get(id) ?? [], () => app.show(id));
 }
@@ -123,16 +134,38 @@ function otherTimeframe(id: string): void {
   const free = ['15', '60', '240', '1D', '1W', '5', '30', '1M', '1', '120', '480', '10', '3', '180', '720'].find((tf) => !others.some((c) => c.timeframe === tf));
   if (free) cell.setTimeframe(free);
 }
+const SMALL = 420;
+/** Candles left free at the right for the level labels: most in a large chart, few in one of sixteen. */
+const roomFor = (cell: ChartCell) => Math.max(4, Math.min(34, Math.round(cell.host.clientWidth / 24)));
+/** Keeps that room right when charts change size, unless it was changed in the chart settings. */
+function adjustRoom(sizes: Map<string, number>): void {
+  for (const cell of app.ws.cells()) {
+    const now = roomFor(cell), before = sizes.get(cell.id);
+    if (before !== undefined && before !== now && (cell.chart.renderer.getConfig() as { margins: { right: number } }).margins.right === before) cell.chart.renderer.applyConfig({ margins: { right: now } });
+    sizes.set(cell.id, now);
+    foldList(cell);
+  }
+}
+/** The list of indicators would cover half of a small chart, so it starts folded there. */
+const folded = new Set<string>();
+function foldList(cell: ChartCell, tries = 30): void {
+  const small = cell.host.clientWidth < SMALL, button = cell.host.querySelector<HTMLButtonElement>('.vela-ind-fold');
+  if (small === folded.has(cell.id) || app.ws.cell(cell.id) !== cell) return;
+  if (!button?.offsetParent) { if (tries) setTimeout(() => foldList(cell, tries - 1), 400); return; } // not drawn yet
+  if ((button.getAttribute('aria-label') === 'Hide indicator legend') === small) button.click();
+  if (small) folded.add(cell.id); else folded.delete(cell.id);
+}
 /** A new chart starts with what version 1.1 showed: Lazy Levels and the weekly and monthly open. */
 async function addDefaults(id: string): Promise<void> {
   const cell = app.ws.cell(id);
   await cell?.chart.ready();
+  await cell?.chart.historyComplete(); // when its timeframe was changed right away, "ready" comes before the candles
   if (!cell || app.ws.cell(id) !== cell) return;
-  // Room at the right for the level labels.
   // As on TradingView, the scale follows the candles; lines far away do not squeeze them.
-  cell.chart.renderer.applyConfig({ margins: { right: 34 }, priceScale: { priceOnly: true } });
-  cell.addNative('pulse.lazy');
-  cell.addNative('pulse.opens');
+  cell.chart.renderer.applyConfig({ margins: { right: roomFor(cell) }, priceScale: { priceOnly: true } });
+  for (const type of ['volume', 'pulse.lazy', 'pulse.opens']) if (!cell.chart.presentNativeIndicators().includes(type)) cell.addNative(type);
+  const bars = barsOf(cell.chart), last = bars.at(-1), before = bars.at(-2);
+  if (cell.host.clientWidth < SMALL && last && before) cell.chart.setVisibleRange({ from: bars.at(-50)?.time ?? bars[0]!.time, to: last.time + roomFor(cell) * (last.time - before.time) });
 }
 
 void waitForMarket().then(start).catch((e: unknown) => {
