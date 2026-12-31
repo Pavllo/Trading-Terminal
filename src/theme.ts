@@ -1,4 +1,5 @@
 // Themes. A theme is a handful of colours; everything else on the page is derived from them.
+import { createTheme } from '@luxalgo/vela';
 import { SKY, type Sky } from '../shared/sky.ts';
 
 export interface Theme {
@@ -48,37 +49,28 @@ export function legible(color: string, ground: string, wanted = 2.2): string {
   return result;
 }
 
-/** Colours for things painted on the chart canvas. */
-export interface Paint {
-  theme: Theme;
-  line: string;
-  muted: string;
-  label: string;
-  ink: string;
-  drawing: string;
-  ema: string;
-  week: string;
-  month: string;
+/** The theme in the form the chart library takes. Its menus, dialogs and axes derive from it. */
+export function toVela(t: Theme) {
+  const accent = legible(t.accent, t.ground);
+  return createTheme({
+    base: isLight(t.ground) ? 'light' : 'dark', accent, radius: 'sm', font: FONT,
+    colors: {
+      background: t.ground, text: mix(t.ground, t.text, 0.72), grid: t.gridOn ? t.grid : 'rgba(0, 0, 0, 0)', border: mix(t.ground, t.text, 0.14),
+      up: t.up, down: t.down, accent,
+    },
+    tokens: { fg: t.text, 'surface-elev': mix(t.ground, t.text, 0.07) },
+  });
 }
-export function paintFor(theme: Theme): Paint {
-  const { ground, text, accent } = theme;
-  return {
-    theme, line: mix(ground, text, 0.14), muted: mix(ground, text, 0.62), label: mix(ground, text, 0.22),
-    ink: isLight(accent) ? '#0b0d0f' : '#ffffff',
-    drawing: legible(accent, ground), ema: legible('#7cc0e8', ground), week: legible('#8ea2f2', ground), month: legible('#d58fd0', ground),
-  };
-}
+export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
-/** Hands the theme to the stylesheet, which mixes the remaining shades itself. */
-export function applyToPage(paint: Paint): void {
-  const { theme } = paint;
-  const root = document.documentElement.style;
+/** Hands the theme to this app's own stylesheet, which mixes the remaining shades itself. */
+export function applyToPage(t: Theme): void {
+  const root = document.documentElement.style, accent = legible(t.accent, t.ground);
   for (const [name, value] of Object.entries({
-    ground: theme.ground, text: theme.text, accent: paint.drawing, ink: isLight(paint.drawing) ? '#0b0d0f' : '#ffffff',
-    up: legible(theme.up, theme.ground), down: legible(theme.down, theme.ground, 3), ema: paint.ema, week: paint.week, month: paint.month,
-    good: legible('#4db6a0', theme.ground), bad: legible('#e2705f', theme.ground),
+    ground: t.ground, text: t.text, accent, ink: isLight(accent) ? '#0b0d0f' : '#ffffff',
+    up: legible(t.up, t.ground), down: legible(t.down, t.ground, 3), good: legible('#4db6a0', t.ground), bad: legible('#e2705f', t.ground),
   })) root.setProperty(`--${name}`, value);
-  root.colorScheme = isLight(theme.ground) ? 'light' : 'dark';
+  root.colorScheme = isLight(t.ground) ? 'light' : 'dark';
 }
 
 const isColor = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);

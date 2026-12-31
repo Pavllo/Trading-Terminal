@@ -2,14 +2,13 @@
 // A port of the Pine script "Night Sky + Lazy Levels" (part B, v4.6). Names follow that script
 // where it helps to compare the two. No drawing in here, so the rules can be tested on their own.
 import { indexAt } from './bars.ts';
-import type { Bar, Timeframe } from './protocol.ts';
+import { TF_SECONDS, type Bar, type Timeframe } from './protocol.ts';
 
 /** Seconds per timeframe as Pine's timeframe.in_seconds() counts them. */
-export const PINE_SECONDS: Record<Timeframe, number> = {
-  M1: 60, M5: 300, M15: 900, M30: 1800, H1: 3600, H4: 14400, D1: 86400, W1: 604800, MN1: 2628003,
-};
+export const PINE_SECONDS: Record<Timeframe, number> = { ...TF_SECONDS, MN1: 2628003 };
 export const LADDER = ['M15', 'M30', 'H1', 'H4', 'D1', 'W1', 'MN1'] as const satisfies readonly Timeframe[];
-const TAGS: Record<Timeframe, string> = { M1: '1m', M5: '5m', M15: '15m', M30: '30m', H1: '1H', H4: '4H', D1: 'D', W1: 'W', MN1: 'M' };
+const TAGS: Partial<Record<Timeframe, string>> = { M15: '15m', M30: '30m', H1: '1H', H4: '4H', D1: 'D', W1: 'W', MN1: 'M' };
+const tag = (tf: Timeframe) => TAGS[tf] ?? tf;
 
 export interface LazyOptions {
   /** Zigzag: bars on each side of a swing, swings shown, and what to draw. */
@@ -286,7 +285,7 @@ export function buildLevels(rungs: readonly (Rung | null)[], close: number, digi
         : m.degree > c.degree || (m.degree === c.degree && (Math.abs(m.price - close) < Math.abs(c.price - close) || (m.price === c.price && b < a)));
       if (!wins) continue;
       c.shown = false;
-      if (m.tf !== c.tf && !m.merged.includes(TAGS[c.tf])) m.merged.push(TAGS[c.tf]);
+      if (m.tf !== c.tf && !m.merged.includes(tag(c.tf))) m.merged.push(tag(c.tf));
       if (c.origin) m.origin = true;
     }
   });
@@ -327,7 +326,7 @@ export function buildLevels(rungs: readonly (Rung | null)[], close: number, digi
     const count = (k: number, one: string, many: string) => `${k === 9 ? '9 or more' : k} ${k === 1 ? one : many}`;
     return {
       time: c.time, price: c.price, color,
-      text: [TAGS[c.tf], c.price.toFixed(digits), ...marks].join(' '), short: `${TAGS[c.tf]} ${c.price.toFixed(digits)}`,
+      text: [tag(c.tf), c.price.toFixed(digits), ...marks].join(' '), short: `${tag(c.tf)} ${c.price.toFixed(digits)}`,
       tip: [
         `Body of a swing ${c.fromHigh ? 'high' : 'low'} on ${c.tf}`, `degree ${c.degree}`,
         ...(c.pair ? [`pair ${c.pair}`] : []), ...(c.origin ? ['trend origin'] : []),

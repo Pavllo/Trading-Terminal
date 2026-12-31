@@ -8,143 +8,22 @@
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
-  <svg hidden>
-    <symbol id="i-list" viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h8"/></symbol>
-    <symbol id="i-level" viewBox="0 0 16 16"><path d="M1 8h4.5M10.5 8H15"/><circle cx="8" cy="8" r="2"/></symbol>
-    <symbol id="i-trend" viewBox="0 0 16 16"><path d="M4.4 11.6l7.2-7.2"/><circle cx="3" cy="13" r="2"/><circle cx="13" cy="3" r="2"/></symbol>
-    <symbol id="i-fit" viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></symbol>
-    <symbol id="i-star" viewBox="0 0 16 16"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></symbol>
-    <symbol id="i-layout" viewBox="0 0 16 16"><path d="M2 2h12v12H2zM8 2v12M8 8h6"/></symbol>
-    <symbol id="i-theme" viewBox="0 0 16 16"><path d="M13.5 9.8A6 6 0 0 1 6.2 2.5a6 6 0 1 0 7.3 7.3z"/><path d="M11 2.5v3M9.5 4h3"/></symbol>
-    <symbol id="i-latest" viewBox="0 0 16 16"><path d="M3 3l5 5-5 5M12.5 3v10"/></symbol>
-  </svg>
-
-  <header>
-    <button id="watch-toggle" class="icon" aria-label="Watchlist" aria-expanded="true"><svg><use href="#i-list"/></svg></button>
-    <span class="brand" aria-label="Pulse Charts"><svg viewBox="0 0 34 16" aria-hidden="true"><path d="M1 9h8l3-7 5 13 3.5-8 1.5 2H33"/></svg><b>Pulse</b></span>
-    <button id="pair" title="Search markets (/)"><span id="pair-name">EUR/USD</span><kbd>/</kbd></button>
-    <div id="timeframes" role="group" aria-label="Timeframe"></div>
-    <select id="timeframe-select" aria-label="Timeframe"></select>
-    <div class="tools">
-      <button id="tool-level" class="icon" aria-pressed="false" title="Price level"><svg><use href="#i-level"/></svg></button>
-      <button id="tool-trend" class="icon" aria-pressed="false" title="Trendline"><svg><use href="#i-trend"/></svg></button>
-      <button id="fit" class="icon" title="Auto-fit"><svg><use href="#i-fit"/></svg></button>
-      <button id="indicators" popovertarget="indicator-menu">Indicators</button>
-      <button id="layout" class="icon" popovertarget="layout-menu" title="Layout" aria-label="Layout"><svg><use href="#i-layout"/></svg></button>
-      <button id="theme" class="icon" popovertarget="theme-menu" title="Theme" aria-label="Theme"><svg><use href="#i-theme"/></svg></button>
-    </div>
-    <div id="quote" aria-label="Live quote">
-      <span class="side"><small>Bid</small><span id="bid" class="num">–</span></span>
-      <span class="side"><small>Ask</small><span id="ask" class="num">–</span></span>
-      <span class="side"><small>Spread</small><span id="spread" class="num">–</span></span>
-    </div>
-  </header>
-
-  <div id="indicator-menu" class="menu" popover>
-    <label><input type="checkbox" id="o-levels"> Lazy Levels</label>
-    <label><input type="checkbox" id="o-zigzag"> Zigzag and structure</label>
-    <button id="lazy-open">Lazy Levels settings</button>
-    <hr>
-    <label><input type="checkbox" id="o-volume"> Tick volume</label>
-    <label><input type="checkbox" id="o-ema"> EMA <input type="number" id="o-ema-period" min="2" max="500" aria-label="EMA period"></label>
-    <label><input type="checkbox" id="o-week"> Weekly open <i class="swatch week"></i></label>
-    <label><input type="checkbox" id="o-month"> Monthly open <i class="swatch month"></i></label>
-  </div>
-
-  <div id="layout-menu" class="menu" popover>
+  <main id="app" aria-label="Pulse Charts"></main>
+  <div id="setup" hidden>
     <div>
-      <h3>Layout</h3>
-      <div id="layout-grid"></div>
-      <div id="layout-mixed"></div>
-      <p id="layout-text"></p>
+      <svg class="mark" viewBox="0 0 34 16" aria-hidden="true"><path d="M1 9h8l3-7 5 13 3.5-8 1.5 2H33"/></svg>
+      <h1>Connect MetaTrader 5</h1>
+      <ol>
+        <li>In MT5, choose <b>File › Open Data Folder</b> and put <a href="/PulseBridge.mq5" download>PulseBridge.mq5</a> in <b>MQL5/Experts</b>.</li>
+        <li>Open that file in MetaEditor and press <b>F7</b> to compile it.</li>
+        <li>In MT5, open <b>Tools › Options › Expert Advisors</b>, tick <b>Allow WebRequest for listed URL</b> and add <span class="copy"><code id="setup-url"></code><button id="setup-copy" type="button">Copy</button></span></li>
+        <li>Drag <b>PulseBridge</b> from the Navigator onto any one chart and press OK.</li>
+      </ol>
+      <p id="setup-status" role="status"></p>
+      <button id="demo-start" type="button">Try demo</button>
+      <small>The demo uses simulated prices, not your broker’s.</small>
     </div>
-    <div id="layout-sync"><h3>Same in all charts</h3></div>
   </div>
-
-  <div id="theme-menu" class="menu" popover>
-    <div id="theme-list"></div>
-    <button id="theme-new">New theme from this one</button>
-  </div>
-
-  <main>
-    <aside id="watchlist" aria-label="Watchlist">
-      <div class="row head"><span></span><span>Pair</span><span>Bid</span><span>Ask</span></div>
-      <div id="favorites"></div>
-      <button id="add-market">Add from all pairs</button>
-      <section id="others" hidden>
-        <button id="others-toggle" aria-expanded="false">Gold and Nasdaq</button>
-        <div id="others-rows"></div>
-      </section>
-    </aside>
-    <div id="scrim"></div>
-    <section id="stage">
-      <div id="charts"></div>
-      <p id="demo-badge" hidden>Demo: simulated prices <button id="demo-exit">Exit demo</button></p>
-      <div id="setup" hidden>
-        <div>
-          <h1 id="setup-title">Connect MetaTrader 5</h1>
-          <ol>
-            <li>In MT5, choose <b>File › Open Data Folder</b> and put <a href="/PulseBridge.mq5" download>PulseBridge.mq5</a> in <b>MQL5/Experts</b>.</li>
-            <li>Open that file in MetaEditor and press <b>F7</b> to compile it.</li>
-            <li>In MT5, open <b>Tools › Options › Expert Advisors</b>, tick <b>Allow WebRequest for listed URL</b> and add <span class="copy"><code id="setup-url"></code><button id="setup-copy">Copy</button></span></li>
-            <li>Drag <b>PulseBridge</b> from the Navigator onto any one chart and press OK.</li>
-          </ol>
-          <p id="setup-status" role="status"></p>
-          <button id="demo-start">Try demo</button>
-          <small>The demo uses simulated prices, not your broker's.</small>
-        </div>
-      </div>
-      <p id="toast" role="status" hidden></p>
-    </section>
-    <aside id="theme-editor" aria-label="Edit theme" hidden>
-      <label class="field">Name <input type="text" id="theme-name" maxlength="40" autocomplete="off"></label>
-      <div id="theme-colors"></div>
-      <label class="field">Show grid lines <input type="checkbox" id="t-gridOn"></label>
-      <h3>Starry sky</h3>
-      <label class="field">Show stars <input type="checkbox" id="s-on"></label>
-      <div id="theme-sky">
-        <label class="field">Largest star <select id="s-size"><option value="0">Tiny</option><option value="1">Small</option><option value="2">Normal</option><option value="3">Large</option></select></label>
-        <button id="s-seed">Shuffle the stars</button>
-      </div>
-      <div class="actions"><button id="theme-done">Done</button><button id="theme-copy">Duplicate</button><button id="theme-delete">Delete</button></div>
-    </aside>
-  </main>
-
-  <footer>
-    <span id="bridge" class="chip"><i></i><span></span></span>
-    <span id="broker"></span>
-    <canvas id="beats" width="240" height="32" aria-hidden="true" title="New ticks during the last minute"></canvas>
-    <span id="last-quote"></span>
-    <span id="copier" class="chip" hidden><i></i><span></span></span>
-    <div id="zones" role="group" aria-label="Display timezone">
-      <button data-zone="Europe/Zagreb">Zagreb</button><button data-zone="UTC">UTC</button>
-    </div>
-  </footer>
-
-  <dialog id="search" aria-label="Search markets">
-    <input id="search-input" type="text" placeholder="EURUSD or EUR/USD" autocomplete="off" spellcheck="false" aria-label="Search markets">
-    <div id="search-results"></div>
-  </dialog>
-  <dialog id="picker" aria-labelledby="picker-title">
-    <h2 id="picker-title"></h2>
-    <p>Your choice is remembered for this broker.</p>
-    <div id="picker-options"></div>
-  </dialog>
-  <dialog id="lazy" aria-labelledby="lazy-title">
-    <h2 id="lazy-title">Lazy Levels</h2>
-    <div id="lazy-form"></div>
-    <div class="actions"><button id="lazy-close">Done</button><button id="lazy-reset">Reset to the script’s defaults</button></div>
-  </dialog>
-  <dialog id="details" aria-labelledby="details-title">
-    <h2 id="details-title"></h2>
-    <dl id="details-list"></dl>
-    <label class="field">Broker clock
-      <select id="broker-time"></select>
-    </label>
-    <p id="broker-time-note"></p>
-    <button id="change-contract">Choose another contract</button>
-    <p class="credit">TradingView Lightweight Charts™ Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">https://www.tradingview.com/</a></p>
-  </dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
