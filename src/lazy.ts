@@ -105,7 +105,7 @@ class LazyLevels implements NativeIndicator {
   onBars(): void { this.soon(); }
   onViewport(): void {}
   setInputs(inputs: Record<string, InputValue>): void { this.o = toOptions(inputs); this.reload(); }
-  suspend(): void { this.ladder?.end(); this.ladder = null; }
+  suspend(): void { this.ladder?.end(); this.ladder = null; this.ctx.pushData(undefined); }
   resume(): void { this.reload(); }
   stop(): void { clearTimeout(this.timer); this.timer = 0; this.suspend(); }
 }

@@ -131,3 +131,30 @@ body { margin: 0; height: 100dvh; overflow: hidden; }
 .preview i { width: 5px; border-radius: 1px; }
 .preview.starry { background-image: radial-gradient(#fff 0.8px, transparent 1px), radial-gradient(#fff 0.6px, transparent 0.9px); background-size: 13px 11px, 9px 15px; background-position: 2px 3px, 7px 1px; }
 .p-editor { margin-top: 12px; }
+
+/* Strips and floating tools */
+.p-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 12px; font: 13px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text); background: var(--ground); border-top: 1px solid var(--line); }
+.p-strip .gap { flex: 1; }
+.p-strip .btn { padding: 3px 10px; }
+.p-strip .icon-btn { color: var(--text); }
+.p-strip .icon-btn:disabled { opacity: .35; cursor: default; }
+.p-replay { position: relative; z-index: 5; }
+.p-replay { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+.p-replay .history { flex: 0 1 200px; width: 60px; min-width: 60px; padding: 0; background: none; border: 0; accent-color: var(--accent); }
+.p-replay .when { color: var(--muted); overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
+.p-replay.floating { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); width: max-content; max-width: 94%; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); cursor: grab; box-shadow: 0 10px 30px #0007; }
+.p-picking canvas { cursor: crosshair; }
+.p-cover { position: fixed; inset: 0; z-index: 1000; background: #0006; cursor: crosshair; outline: none; }
+.p-cover p { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); margin: 0; padding: 8px 14px; border-radius: 8px; background: var(--panel); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
+.p-cut { position: absolute; border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.p-favorites { position: fixed; z-index: 30; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #0006; }
+.p-favorites .grip { width: 10px; height: 20px; margin: 0 3px; cursor: grab; background: radial-gradient(var(--muted) 1px, transparent 1.3px) 0 0 / 5px 5px; touch-action: none; }
+.p-favorites .icon-btn { width: 30px; height: 30px; color: var(--text); }
+.p-ring { position: fixed; z-index: 1000; pointer-events: none; }
+.p-ring::before { content: ""; position: absolute; left: -104px; top: -104px; width: 208px; height: 208px; border-radius: 50%; background: radial-gradient(circle, transparent 34%, color-mix(in srgb, var(--panel) 94%, transparent) 35%); border: 1px solid var(--line); }
+.p-ring .tool { position: absolute; display: grid; place-items: center; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; color: var(--text); }
+.p-ring .tool.on { background: var(--accent); color: var(--ink); }
+.p-ring .tool svg, .p-favorites svg { width: 20px; height: 20px; }
+.p-ring .label { position: absolute; top: 112px; left: 0; transform: translateX(-50%); padding: 3px 9px; border-radius: 6px; background: var(--panel); color: var(--text); font: 12px/1.4 system-ui, sans-serif; white-space: nowrap; }
+.p-list.free { max-height: none; }
+.p-row.resting .p-main { opacity: .55; }

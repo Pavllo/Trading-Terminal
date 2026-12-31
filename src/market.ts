@@ -21,6 +21,8 @@ export interface Instrument {
   info: SymbolInfo;
 }
 
+/** The tabs of the symbol search. */
+const PICKER_TYPES: Record<Kind, string> = { Forex: 'forex', Metals: 'commodity', Energies: 'commodity', Indices: 'index', Crypto: 'crypto', Stocks: 'stock', Other: 'other' };
 const CRYPTO = /BTC|ETH|XRP|LTC|SOL|ADA|DOGE|CRYPTO/;
 function kindOf(s: SymbolInfo, known: Known | null): Kind {
   if (known && known.kind !== 'other') return 'Forex';
@@ -133,7 +135,7 @@ export class MarketSource implements DataProvider {
   }
   async listSymbols(): Promise<SymbolDescriptor[]> {
     const list: SymbolDescriptor[] = [...this.instruments.values()].map((i) => ({
-      ticker: i.id, type: i.kind.toLowerCase(),
+      ticker: i.id, type: PICKER_TYPES[i.kind],
       description: i.known && i.info.name !== i.id ? `${i.name} · ${i.info.name}` : i.name,
     }));
     for (const id of this.undecided.keys()) list.push({ ticker: id, type: marketById(id)!.kind === 'other' ? 'other' : 'forex', description: `${marketById(id)!.label} · choose a contract` });

@@ -5,7 +5,7 @@ import type { Sky } from '../shared/sky.ts';
 import { app } from './app.ts';
 import { ICONS, button, confirmDialog, el, field, id, pickFile, saveFile, select, svg } from './dom.ts';
 import { loadThemes, saveSettings, saveThemes, settings } from './store.ts';
-import { BUILT_IN, applyToPage, checkTheme, toVela, type Theme } from './theme.ts';
+import { BUILT_IN, applyToPage, checkTheme, mix, toVela, type Theme } from './theme.ts';
 
 type ColorKey = 'ground' | 'text' | 'accent' | 'grid' | 'up' | 'down' | 'upWick' | 'downWick';
 const COLORS: [ColorKey, string][] = [
@@ -24,9 +24,21 @@ export function firstTheme(): Theme {
   applyToPage(app.theme);
   return app.theme;
 }
+const VOLUME = new Set(['#089981', ...BUILT_IN.map((t) => mix(t.ground, t.up, 0.42)), ...own.map((t) => mix(t.ground, t.up, 0.42))]);
+/** Volume follows the candles until someone gives it colors of its own. */
+export function paintVolume(chart: Vela): void {
+  const t = app.theme;
+  for (const h of chart.indicators()) {
+    if (h.nativeType !== 'volume') continue;
+    const now = h.inputValues(), set = { upColor: mix(t.ground, t.up, 0.42), downColor: mix(t.ground, t.down, 0.42) };
+    if (VOLUME.has(String(now.upColor))) h.setInputs(set);
+    VOLUME.add(set.upColor);
+  }
+}
 /** Candle borders and wicks are chart settings in the library, so they are handed over separately. */
 export function paintCandles(chart: Vela): void {
   const t = app.theme;
+  paintVolume(chart);
   chart.renderer.applyConfig({ candles: { upColor: t.up, downColor: t.down, borderUpColor: t.upWick, borderDownColor: t.downWick, wickUpColor: t.upWick, wickDownColor: t.downWick } });
 }
 let frame = 0;

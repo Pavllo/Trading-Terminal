@@ -8,11 +8,16 @@ import { keepDrawings } from './drawings.ts';
 import { MarketSource } from './market.ts';
 import './sky.ts';
 import './lazy.ts';
+import './capture.ts';
+import './favorites.ts';
 import './opens.ts';
+import './replay.ts';
 import { chooseContract } from './status.ts';
 import { settings } from './store.ts';
+import './templates.ts';
 import { toVela } from './theme.ts';
-import { firstTheme, paintCandles } from './themes.ts';
+import { firstTheme, paintCandles, paintVolume } from './themes.ts';
+import './alerts.ts';
 import './watchlist.ts';
 import { openWorkspaces } from './workspaces.ts';
 
@@ -73,12 +78,18 @@ function start(): void {
   const ws = (app.ws = new VelaWorkspace('#app', options));
   keepDrawings(ws, source);
   const fresh = storage.get(key) === null;
-  const dress = (id: string) => paintCandles(ws.cell(id)!.chart);
+  const dress = (id: string) => {
+    const { chart } = ws.cell(id)!;
+    paintCandles(chart);
+    chart.on('indicator:added', () => paintVolume(chart));
+  };
   Object.assign(window, { pulse: app }); // for the browser console
   ws.cells().forEach((c) => dress(c.id));
   ws.on('cell:created', ({ id }) => {
     dress(id);
-    if (!addedBefore(id)) void addDefaults(id);
+    if (addedBefore(id)) return;
+    otherTimeframe(id);
+    void addDefaults(id);
   });
   if (fresh) {
     ws.cells().forEach((c) => void addDefaults(c.id));
@@ -88,13 +99,20 @@ function start(): void {
   app.market.onUndecided = (id) => chooseContract(id, app.market.undecided.get(id) ?? [], () => app.show(id));
 }
 const addedBefore = (id: string) => app.ws.cell(id)!.chart.presentNativeIndicators().some((t) => t.startsWith('pulse.'));
+/** Another chart of the same market is most useful on a timeframe that is not on screen yet. */
+function otherTimeframe(id: string): void {
+  const cell = app.ws.cell(id)!, others = app.ws.cells().filter((c) => c.id !== id && c.symbol === cell.symbol);
+  if (!others.some((c) => c.timeframe === cell.timeframe)) return;
+  const free = ['15', '60', '240', '1D', '1W', '5', '30', '1M', '1', '120', '480', '10', '3', '180', '720'].find((tf) => !others.some((c) => c.timeframe === tf));
+  if (free) cell.setTimeframe(free);
+}
 /** A new chart starts with what version 1.1 showed: Lazy Levels and the weekly and monthly open. */
 async function addDefaults(id: string): Promise<void> {
   const cell = app.ws.cell(id);
   await cell?.chart.ready();
   if (!cell || app.ws.cell(id) !== cell) return;
   // Room at the right for the level labels.
-  cell.chart.renderer.applyConfig({ margins: { right: 24 } });
+  cell.chart.renderer.applyConfig({ margins: { right: 34 } });
   cell.addNative('pulse.lazy');
   cell.addNative('pulse.opens');
 }
