@@ -3,6 +3,7 @@
 import { registerIcon, registerLegendAction, registerSidePanel, registerStatePersistence, registerWidgetAttachment, type CellStateContext } from '@luxalgo/vela/plugin';
 import type { IndicatorHandle, ScriptRun } from '@luxalgo/vela';
 import { available, installEngine, type LogLine } from 'pulse-pine';
+import { nameOf } from './series.ts';
 import { NEW_INDICATOR, NEW_LIBRARY, NEW_STRATEGY, declaration, errorLine } from '../shared/pine.ts';
 import { app, plain } from './app.ts';
 import { ICONS, askText, button, confirmDialog, el, iconButton, id, openDialog, openMenu, pickFile, saveFile, svg } from './dom.ts';
@@ -12,7 +13,7 @@ import { openReport, strategyReport, type Report } from './report.ts';
 import { read, write } from './store.ts';
 
 interface Version { at: number; source: string }
-export interface Script { id: string; name: string; source: string; favorite: boolean; updated: number; versions: Version[] }
+export interface Script { id: string; name: string; source: string; favorite: boolean; updated: number; versions: Version[]; /** Written by the Quant chat or a connected agent. */ assistant?: boolean }
 const KEY = 'pulse.scripts', DRAFT = 'pulse.scriptdraft', PREFIX = 'pine-', KEEP = 50;
 const START: Script[] = [
   { id: 'ribbon', name: 'EMA ribbon', favorite: false, updated: 0, versions: [], source: `//@version=6
@@ -90,7 +91,7 @@ async function run(): Promise<void> {
     const h = handleOf(hid, cell.chart);
     if (!h) return app.toast('The script could not be added to this chart.', 'error');
     error = await new Promise<Error | null>((resolve) => {
-      const offs = [h.on('ready', () => done(null)), h.on('error', (e) => done(e instanceof Error ? e : new Error(String((e as { message?: string })?.message ?? e))))];
+      const offs = [h.on('ready', () => done(null)), h.on('error', (e) => done(e.error))];
       const done = (e: Error | null) => { offs.forEach((f) => f()); resolve(e); };
     });
     if (error) h.remove();
@@ -103,7 +104,7 @@ async function run(): Promise<void> {
 function follow(cell: string, h: IndicatorHandle): void {
   h.on('error', (e) => {
     if (updating === h.id) return; // run() reports this one itself
-    const message = (e as { message?: string })?.message ?? String(e);
+    const message = e.error.message;
     problems.set(slot(cell, h.id), { message: clean(message), line: errorLine(message, h.source ?? ''), source: h.source ?? '' });
     refresh('state');
   });
@@ -119,7 +120,7 @@ registerStatePersistence({
   key: 'pulse.pine', scope: 'cell',
   serialize(ctx: CellStateContext) {
     if (!available) return waiting.get(ctx.cellId);
-    return ctx.chart.indicators().filter((h) => h.id.startsWith(PREFIX) && h.source).map((h) => ({ id: h.id, name: h.title, source: h.source, inputs: h.inputValues(), props: h.propValues(), hidden: !h.visible }));
+    return ctx.chart.indicators().filter((h) => h.id.startsWith(PREFIX) && h.source).map((h) => ({ id: h.id, name: nameOf(h), source: h.source, inputs: h.inputValues(), props: h.propValues(), hidden: !h.visible }));
   },
   restore(payload, ctx) {
     if (!available) { waiting.set(ctx.cellId, payload); return; }
@@ -142,7 +143,7 @@ registerWidgetAttachment({
       const at = slot(r.cell, r.id);
       // After a failed update the older code goes on running. That does not solve the problem.
       if (problems.get(at)?.source === handleOf(r.id, app.ws.cell(r.cell)?.chart)?.source) problems.delete(at);
-      if (r.strategy) reports.set(at, { run: r, at: Date.now() });
+      reports.set(at, { run: r, at: Date.now() });
       refresh('report');
     }));
     return () => {};
@@ -159,7 +160,7 @@ registerLegendAction({
   run(ctx, i) {
     const s = list().find((x) => PREFIX + x.id === i.id), h = handleOf(i.id);
     ctx.togglePanel('pulse.pine', true);
-    if (PREFIX + (open.id ?? 'draft') !== i.id) show({ id: s?.id ?? null, name: s?.name ?? h?.title ?? 'Script', source: s?.source ?? h?.source ?? '' });
+    if (PREFIX + (open.id ?? 'draft') !== i.id) show({ id: s?.id ?? null, name: s?.name ?? (h ? nameOf(h) : 'Script'), source: s?.source ?? h?.source ?? '' });
   },
 });
 
@@ -171,8 +172,32 @@ export function openInEditor(name: string, source: string): void {
   app.ws.context().togglePanel('pulse.pine', true);
   show({ id: null, name, source });
 }
-export const openSource = () => open;
-export const currentProblem = () => problems.get(slot(app.cell.id, running()))?.message ?? null;
+const currentProblem = () => problems.get(slot(app.cell.id, running()));
+export interface Outcome { name: string; source: string; problem: string | null; report: Report | null; plots: Record<string, number | null>; onChart: boolean }
+export async function outcomeOf(): Promise<Outcome> {
+  const p = currentProblem(), cell = app.cell.id, last = reports.get(slot(cell, running()))?.run;
+  return { name: open.name, source: open.source, problem: p ? `${p.line ? `Line ${p.line}: ` : ''}${p.message}` : null, report: await reportOf(cell, running()), plots: { ...last?.plots }, onChart: !!handleOf(running()) };
+}
+/** Saves a script that the assistant wrote and runs it on the active chart. Its own earlier version of the same name is replaced; a script of yours never is. */
+export async function runFor(name: string, source: string): Promise<Outcome> {
+  if (!available) throw new Error('The Pine runtime is not installed. The person can add it with "npm run pine" in the pulse-charts folder.');
+  const now = Date.now(), mine = stored();
+  // What is open and not saved yet is kept as a script of its own.
+  if (unsaved() && !STARTERS.includes(open.source)) {
+    if (mine) change(mine.id, (s) => ({ ...s, source: open.source, updated: now, versions: [...s.versions, { at: s.updated || now, source: s.source }].slice(-KEEP) }));
+    else save([...list(), { id: id(), name: open.name, source: open.source, favorite: false, updated: now, versions: [] }]);
+  }
+  const old = list().find((s) => s.assistant && s.name === name);
+  let sid = old?.id;
+  if (old) change(old.id, (s) => ({ ...s, source, updated: now, versions: s.source === source ? s.versions : [...s.versions, { at: s.updated, source: s.source }].slice(-KEEP) }));
+  else { sid = id(); save([...list(), { id: sid, name, source, favorite: false, updated: now, versions: [], assistant: true }]); }
+  show({ id: sid!, name, source });
+  await run();
+  if (!currentProblem()) await new Promise((r) => setTimeout(r, 400)); // the first result follows right after
+  refresh('state');
+  return outcomeOf();
+}
+const STARTERS = [NEW_INDICATOR, NEW_STRATEGY, NEW_LIBRARY];
 
 type Tab = 'Problems' | 'Logs' | 'Backtest';
 registerSidePanel({
@@ -208,7 +233,7 @@ registerSidePanel({
     };
     /** Asks first when the open script has changes that are not saved. */
     const leave = (then: () => void) => {
-      const plainStart = !open.id && [NEW_INDICATOR, NEW_STRATEGY, NEW_LIBRARY].includes(open.source);
+      const plainStart = !open.id && STARTERS.includes(open.source);
       if (!unsaved() || plainStart) return then();
       openDialog('Unsaved changes', (b, close) => b.append(el('p', {}, `“${open.name}” has changes that are not saved.`), el('div', { class: 'p-actions' }, button('Cancel', close), button('Discard them', () => { close(); then(); }), button('Save', () => { close(); keep(then); }, 'btn primary'))));
     };

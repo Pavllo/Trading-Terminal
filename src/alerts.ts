@@ -5,7 +5,7 @@ import { ALERT_LINES, CONDITIONS, lineAt, resting, triggered, type Alert, type A
 import { app, plain } from './app.ts';
 import { ICONS, button, confirmDialog, el, field, fixed, iconButton, id, openDialog, select, svg } from './dom.ts';
 import { isLeader, onOtherWindow } from './leader.ts';
-import { lastTwo, plotsOf } from './series.ts';
+import { lastTwo, nameOf, plotsOf } from './series.ts';
 import { begin } from './sky.ts';
 import { keyFor, read, write } from './store.ts';
 import { alpha, legible } from './theme.ts';
@@ -52,7 +52,7 @@ function distance(a: Alert, bid: number): number | null {
   const s = a.subject;
   if (s.kind === 'price') return bid - target;
   const cell = chartsOf(a.symbol).find((c) => c.timeframe === s.timeframe);
-  const handle = cell?.chart.indicators().find((h) => (h.nativeType ?? h.title) === s.type);
+  const handle = cell?.chart.indicators().find((h) => (h.nativeType ?? nameOf(h)) === s.type);
   const plot = handle && plotsOf(cell!.chart, handle.id).find((p) => p.key === s.plot);
   const value = plot ? lastTwo(plot)[0] : null;
   return value === null ? null : value - target;
@@ -118,8 +118,8 @@ export function editAlert(draft: Draft | Alert): void {
   // Anything with a line on a chart of this symbol can be the subject.
   const subjects: { id: string; text: string; subject: Subject; value: number | null }[] = [{ id: 'price', text: 'Price', subject: { kind: 'price' }, value: null }];
   for (const cell of chartsOf(symbol)) for (const h of cell.chart.indicators()) for (const p of plotsOf(cell.chart, h.id)) {
-    const type = h.nativeType ?? h.title;
-    const subject: Subject = { kind: 'indicator', type, title: h.title, plot: p.key, plotTitle: p.title, timeframe: cell.timeframe };
+    const type = h.nativeType ?? nameOf(h);
+    const subject: Subject = { kind: 'indicator', type, title: nameOf(h), plot: p.key, plotTitle: p.title, timeframe: cell.timeframe };
     const sid = `${type}|${p.key}|${cell.timeframe}`;
     if (!subjects.some((s) => s.id === sid)) subjects.push({ id: sid, text: subjectText(subject), subject, value: lastTwo(p)[0] });
     if (!old && (draft as Draft).indicator === h.id && a.subject.kind === 'price') { a.subject = subject; a.target = { kind: 'price', price: Number((lastTwo(p)[0] ?? 0).toPrecision(6)) }; }
@@ -165,6 +165,13 @@ export function editAlert(draft: Draft | Alert): void {
     };
     draw();
   });
+}
+/** A simple alert, set without the dialog. */
+export function addAlert(symbol: string, price: number, condition: Condition, message = ''): string {
+  const a: Alert = { id: id(), symbol, subject: { kind: 'price' }, condition, target: { kind: 'price', price: Number(price.toFixed(digitsOf(symbol))) }, repeat: 'once', message: message.slice(0, 200), on: true, created: Date.now(), fired: null, sound: true, popup: true };
+  alerts = [a, ...alerts];
+  save();
+  return describe(a);
 }
 const LINE_NAMES: Record<string, string> = { trendline: 'Trend line', ray: 'Ray', extendedline: 'Extended line', hline: 'Horizontal line', hray: 'Horizontal ray' };
 

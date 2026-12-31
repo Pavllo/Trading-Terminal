@@ -3,9 +3,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { isTimeframe, type ApiError } from '../shared/protocol.ts';
+import type { ToolReply } from '../shared/tools.ts';
+import { Agents } from './agents.ts';
 import { Bridge, BridgeError, type BarsQuery, type MarketData } from './bridge.ts';
 import { Copier } from './copier.ts';
 import { Demo } from './demo.ts';
+import { Quant, QuantError } from './quant.ts';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -86,6 +89,11 @@ async function api(path: string, params: URLSearchParams, source: MarketData, si
   return undefined;
 }
 
+const own = (origin: string, host: string | undefined) => origin === `http://${host}`;
+const parse = (body: string): never => {
+  try { return JSON.parse(body) as never; } catch { throw new BadRequest('Invalid JSON'); }
+};
+
 async function serveFile(root: string, path: string, res: ServerResponse): Promise<void> {
   const file = normalize(join(root, path === '/' ? 'index.html' : path));
   if (!file.startsWith(root + sep)) return void res.writeHead(403).end();
@@ -101,12 +109,12 @@ async function serveFile(root: string, path: string, res: ServerResponse): Promi
   }
 }
 
-export function createApp({ bridge = new Bridge(), demo = new Demo(), copier = new Copier(), root = '' }: { bridge?: Bridge; demo?: MarketData; copier?: Copier; root?: string } = {}): Server {
+export function createApp({ bridge = new Bridge(), demo = new Demo(), copier = new Copier(), quant = new Quant(), agents = new Agents(), root = '' }: { bridge?: Bridge; demo?: MarketData; copier?: Copier; quant?: Quant; agents?: Agents; root?: string } = {}): Server {
   return createServer(async (req, res) => {
     const gone = new AbortController();
     res.on('close', () => { if (!res.writableFinished) gone.abort(); });
     const json = (code: number, body: unknown) => {
-      if (res.destroyed) return;
+      if (res.destroyed || res.headersSent) return;
       res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(body));
     };
     // Only answer to local names, so a website cannot reach this service through DNS tricks.
@@ -124,6 +132,24 @@ export function createApp({ bridge = new Bridge(), demo = new Demo(), copier = n
           : url.pathname === '/copier/follow' ? await copier.onFollow(body, gone.signal) : null;
         if (reply === null) res.writeHead(404).end();
         else if (!res.destroyed) res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(reply);
+      } else if (url.pathname === '/mcp') {
+        // Programs on this computer have no Origin. A web page always has one, and is turned away.
+        if (req.headers.origin && !own(req.headers.origin, req.headers.host)) return void res.writeHead(403).end();
+        if (req.method !== 'POST') return void res.writeHead(405, { Allow: 'POST' }).end();
+        if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return void res.writeHead(415).end();
+        const reply = await agents.mcp(parse(await readBody(req)), req.headers, gone.signal);
+        if (reply.body === undefined) res.writeHead(reply.code).end();
+        else json(reply.code, reply.body);
+      } else if (url.pathname.startsWith('/api/quant') || url.pathname.startsWith('/api/agents')) {
+        if (req.headers['x-pulse'] !== '1' || (req.headers.origin && !own(req.headers.origin, req.headers.host))) return void res.writeHead(403).end();
+        const post = req.method === 'POST', path = url.pathname.slice(5);
+        if (path === 'quant' && !post) json(200, await quant.status());
+        else if (path === 'quant/key' && post) json(200, await quant.setKey(String((parse(await readBody(req)) as { key?: unknown }).key ?? '')));
+        else if (path === 'quant/chat' && post) await quant.chat(await readBody(req, 64 * 1024 * 1024), res, gone.signal);
+        else if (path === 'agents' && !post) json(200, agents.status());
+        else if (path === 'agents/next' && post) json(200, await agents.next(gone.signal));
+        else if (path === 'agents/done' && post) { const { id, reply } = parse(await readBody(req)) as unknown as { id: string; reply: ToolReply }; json(200, { ok: agents.finish(id, reply) }); }
+        else res.writeHead(404).end();
       } else if (req.method !== 'GET') {
         res.writeHead(405).end();
       } else if (url.pathname === '/api/copier') {
@@ -137,6 +163,7 @@ export function createApp({ bridge = new Bridge(), demo = new Demo(), copier = n
         await serveFile(root, decodeURIComponent(url.pathname), res);
       }
     } catch (e) {
+      if (e instanceof QuantError) return void json(e.code, { message: e.message });
       const error = failure(e, source.status());
       json({ offline: 503, timeout: 504, mt5: 502, 'old-ea': 501, 'bad-request': 400 }[error.error], error);
     }

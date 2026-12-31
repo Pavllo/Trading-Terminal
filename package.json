@@ -16,8 +16,9 @@
     "fixture": "node test/fixture-ea.ts"
   },
   "dependencies": {
-    "@luxalgo/vela": "^0.11.13",
-    "lightweight-charts": "5.4.0"
+    "@anthropic-ai/sdk": "1.25.0",
+    "@luxalgo/vela": "0.11.13",
+    "@luxalgo/vela-ui": "0.4.8"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

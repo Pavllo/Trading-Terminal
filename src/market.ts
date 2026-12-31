@@ -147,7 +147,7 @@ export class MarketSource implements DataProvider {
     const point = 10 ** -i.info.digits, forex = i.kind === 'Forex';
     return {
       ticker: i.id, description: i.name, type: forex ? 'forex' : i.kind.toLowerCase(),
-      currency: i.info.profit || 'USD', basecurrency: i.info.base, mintick: point, pricescale: 10 ** i.info.digits, minmov: 1, pointvalue: 1, mincontract: i.info.lotStep * i.info.contract || undefined,
+      currency: i.info.profit || 'USD', basecurrency: i.info.base, mintick: point, pricescale: 10 ** i.info.digits, minmov: 1, pointvalue: 1, mincontract: Math.min(1, i.info.lotStep * i.info.contract) || undefined,
       ...(forex && { pipsize: i.info.profit === 'JPY' ? 0.01 : 0.0001 }),
       timezone: 'Etc/UTC', session: '24x7', volumetype: 'tick',
       timeframes: { finest: '1', default: '15', list: VELA_FRAMES },
@@ -246,8 +246,11 @@ export class MarketSource implements DataProvider {
     let set = this.watchers.get(symbol);
     if (!set) this.watchers.set(symbol, (set = new Set()));
     set.add(listener);
-    const known = this.ticks.get(symbol);
-    if (known) listener(known);
+    // Never from inside this call: a listener may ask to watch something itself.
+    queueMicrotask(() => {
+      const known = this.ticks.get(symbol);
+      if (known && set.has(listener)) listener(known);
+    });
     if (!this.quoteTimer) {
       const run = async () => {
         const symbols = [...this.watchers.keys()];
