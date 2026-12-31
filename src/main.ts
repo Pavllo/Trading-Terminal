@@ -11,12 +11,15 @@ import './lazy.ts';
 import './capture.ts';
 import './favorites.ts';
 import './opens.ts';
+import './orderflow.ts';
 import './replay.ts';
+import { barsOf } from './series.ts';
 import { chooseContract } from './status.ts';
 import { settings } from './store.ts';
 import './templates.ts';
 import './trade.ts';
 import './journal.ts';
+import './book.ts';
 import { toVela } from './theme.ts';
 import { firstTheme, paintCandles, paintVolume } from './themes.ts';
 import './alerts.ts';
@@ -76,6 +79,7 @@ function start(): void {
     sidebar: { top: ['pulse.watchlist', 'pulse.alerts', '|', 'pulse.order', 'pulse.book', 'pulse.journal', '|', 'panels'], bottom: ['objects', 'dataWindow', '|', 'pulse.themes', 'actions'] },
     drawings: { clearOnSymbolChange: true },
     sync: { drawings: true },
+    formatters: { price: (value, ctx) => (ctx.surface !== 'statusLine' && ctx.surface !== 'drawing' && isStudyValue(value, ctx.mintick) ? readable(value) : ctx.fallback()) },
   };
   const ws = (app.ws = new VelaWorkspace('#app', options));
   keepDrawings(ws, source);
@@ -100,6 +104,15 @@ function start(): void {
   app.emit('market', undefined);
   app.market.onUndecided = (id) => chooseContract(id, app.market.undecided.get(id) ?? [], () => app.show(id));
 }
+/** The library writes every number like a price, so that an RSI on EUR/USD reads 50.66509. */
+function isStudyValue(value: number, mintick: number | undefined): boolean {
+  if (!mintick || mintick >= 0.01 || !app.ws || (Math.abs(value) < 0.01 && value !== 0)) return false;
+  return !app.ws.cells().some((c) => { const price = barsOf(c.chart).at(-1)?.close; return price && value > price * 0.4 && value < price * 2.5; });
+}
+function readable(v: number): string {
+  const a = Math.abs(v), digits = a >= 1000 || Number.isInteger(v) ? 0 : a >= 1 ? 2 : 4;
+  return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
 const addedBefore = (id: string) => app.ws.cell(id)!.chart.presentNativeIndicators().some((t) => t.startsWith('pulse.'));
 /** Another chart of the same market is most useful on a timeframe that is not on screen yet. */
 function otherTimeframe(id: string): void {
@@ -114,7 +127,8 @@ async function addDefaults(id: string): Promise<void> {
   await cell?.chart.ready();
   if (!cell || app.ws.cell(id) !== cell) return;
   // Room at the right for the level labels.
-  cell.chart.renderer.applyConfig({ margins: { right: 34 } });
+  // As on TradingView, the scale follows the candles; lines far away do not squeeze them.
+  cell.chart.renderer.applyConfig({ margins: { right: 34 }, priceScale: { priceOnly: true } });
   cell.addNative('pulse.lazy');
   cell.addNative('pulse.opens');
 }

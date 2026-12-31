@@ -217,3 +217,37 @@ body { margin: 0; height: 100dvh; overflow: hidden; }
 .p-journal tbody tr { cursor: pointer; }
 .p-journal tbody tr:hover td { background: var(--panel); }
 .p-journal .table { overflow-x: auto; }
+
+/* Order book */
+.p-book { display: flex; flex-direction: column; height: 100%; }
+.p-book .bar { display: flex; align-items: center; justify-content: space-between; margin: 6px 0; }
+.p-book .bar .p-tabs { margin: 0; }
+.p-book .bar select { padding: 2px 4px; }
+.p-book .rows { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+.p-book .level { position: relative; display: grid; grid-template-columns: 1.2fr 1fr 1fr; align-items: center; height: 20px; font-size: 12px; }
+.p-book .level > * { position: relative; text-align: right; }
+.p-book .level > :first-child { text-align: left; }
+.p-book .level:not(.names)::before { content: ""; position: absolute; inset: 1px 0 1px auto; width: var(--size, 0); background: color-mix(in srgb, currentColor 17%, transparent); border-radius: 2px; }
+.p-book .level.sell { color: var(--bad); }
+.p-book .level.buy { color: var(--good); }
+.p-book .level > :not(.price) { color: var(--text); }
+.p-book .names > small, .p-book .level > small { color: var(--muted) !important; font-size: 11px; }
+.p-book .spread { display: flex; align-items: baseline; justify-content: space-between; height: 30px; padding: 4px 0; }
+.p-book .spread b { font-size: 16px; }
+.p-book .rung { display: grid; grid-template-columns: 1fr auto 1fr; align-items: stretch; height: 21px; font-size: 12px; border-radius: 3px; }
+.p-book .rung .price { padding: 0 10px; align-self: center; color: var(--muted); }
+.p-book .rung.names small { padding: 0 6px; }
+.p-book .rung.names small:last-child { text-align: right; }
+.p-book .rung.now .price { color: var(--ink); background: var(--accent); border-radius: 3px; font-weight: 650; }
+.p-book .rung.ask .price { color: var(--text); font-weight: 600; }
+.p-book .rung.mine .price { box-shadow: inset 0 0 0 1px var(--accent); border-radius: 3px; }
+.p-book .slot { position: relative; padding: 0 6px; background: none; border: 0; cursor: pointer; }
+.p-book .slot:hover { background: var(--raised); }
+.p-book .slot.buy { text-align: left; }
+.p-book .slot.sell { text-align: right; }
+.p-book .slot::before { content: ""; position: absolute; top: 1px; bottom: 1px; width: var(--size); border-radius: 2px; }
+.p-book .slot.buy::before { right: 0; background: color-mix(in srgb, var(--good) 22%, transparent); }
+.p-book .slot.sell::before { left: 0; background: color-mix(in srgb, var(--bad) 22%, transparent); }
+.p-book .foot { padding-top: 6px; }
+.p-book .between { display: flex; justify-content: space-between; margin-bottom: 5px; }
+.p-book .share { display: flex; justify-content: space-between; padding-top: 7px; font-size: 12px; background: linear-gradient(90deg, var(--good) calc(var(--buy) - 1px), transparent 0 calc(var(--buy) + 1px), var(--bad) 0) 0 0 / 100% 4px no-repeat; }
