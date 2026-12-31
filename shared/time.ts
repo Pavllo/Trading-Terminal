@@ -84,12 +84,6 @@ export function brokerToUtc(rule: BrokerRule, broker: number): number {
   return utc;
 }
 
-/** A shifted timestamp whose UTC fields read as wall-clock time in the display zone. */
-export function brokerToDisplay(rule: BrokerRule, zone: string, broker: number): number {
-  const utc = brokerToUtc(rule, broker);
-  return utc + zoneOffset(zone, utc);
-}
-
 export function formatOffset(seconds: number): string {
   const abs = Math.abs(seconds);
   const minutes = Math.round((abs % HOUR) / 60);

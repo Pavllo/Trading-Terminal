@@ -1,18 +1,20 @@
-// Drives the real HTTP service and the real chart feed against the fixture bridge.
+// Drives the real HTTP service and the real price source against the fixture bridge.
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createApp } from '../server/app.ts';
 import { Bridge } from '../server/bridge.ts';
-import { ApiFailure, createRequest, pooled, type Request } from '../src/api.ts';
-import { ChartFeed, FIRST_LOAD } from '../src/feed.ts';
+import { ApiFailure, createRequest, type Request } from '../src/api.ts';
+import type { MarketSource } from '../src/market.ts';
 import type { Bar, BarsReply, Status, SymbolsReply, Tick } from '../shared/protocol.ts';
 import { FixtureEa } from './fixture-ea.ts';
 
-let server: Server, url: string, request: Request, ea: FixtureEa, feed: ChartFeed;
-let log: { change: string; n: number; symbolLast: number; length: number }[];
-let status: Status | null, problem: string | null, lastReply: BarsReply | null, bars: readonly Bar[];
+// The little of a browser that the price source needs.
+Object.assign(globalThis, { window: globalThis, document: { hidden: false } });
+const { MarketSource: Market } = await import('../src/market.ts');
+
+let server: Server, url: string, request: Request, ea: FixtureEa, market: MarketSource, stops: (() => void)[];
 
 const until = async (check: () => unknown, what: string, ms = 4000) => {
   const end = Date.now() + ms;
@@ -28,21 +30,22 @@ beforeEach(async () => {
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   request = createRequest(url);
   ea = new FixtureEa(url);
-  log = []; status = null; problem = null; lastReply = null; bars = [];
-  feed = new ChartFeed(pooled(request), {
-    bars: (b, change, n) => { bars = b; log.push({ change, n, symbolLast: b.at(-1)?.[4] ?? 0, length: b.length }); },
-    reply: (r) => { lastReply = r; },
-    status: (s) => { status = s; },
-    problem: (p) => { problem = p; },
-  }, undefined, { interval: 40 });
+  market = new Market('live', request);
+  stops = [];
 });
 afterEach(async () => {
-  feed.stop();
+  for (const stop of stops) stop();
   ea.stop();
   server.closeAllConnections();
   await new Promise((r) => server.close(r));
 });
-const connected = () => until(async () => false || ea.lastReply.startsWith('OK'), 'bridge');
+const connected = async () => { await until(() => ea.lastReply.startsWith('OK'), 'bridge'); await market.connect(); };
+/** Follows a market the way a chart does, and keeps its candles by their time. */
+function follow(symbol: string, start: readonly Bar[] = [], tf: 'M1' | 'M5' = 'M1', interval = 40) {
+  const bars = new Map(start.map((b) => [b[0], b])), rounds: Bar[][] = [];
+  stops.push(market.follow(symbol, tf, (changed) => { rounds.push(changed); for (const b of changed) bars.set(b[0], b); }, interval));
+  return { bars, rounds };
+}
 
 /** A scripted M1 market the test can step through. */
 function script(start: number, count: number) {
@@ -86,110 +89,117 @@ test('daily, weekly and monthly candles keep broker boundaries', async () => {
 
 test('weekly and monthly opens come from W1 and MN1 while viewing M15', async () => {
   ea.start(); await connected();
-  feed.wantOpens = true;
-  feed.open({ source: 'live', symbol: 'EURUSD.a', tf: 'M15' });
-  await until(() => lastReply?.opens.W1, 'opens');
+  const m15 = await request<BarsReply>('bars', 'live', { symbol: 'EURUSD.a', tf: 'M15', count: 5, opens: 1 });
   for (const tf of ['W1', 'MN1'] as const) {
     const [b] = (await request<BarsReply>('bars', 'live', { symbol: 'EURUSD.a', tf, count: 1 })).bars;
-    assert.deepEqual(lastReply!.opens[tf], { time: b![0], open: b![1] });
+    assert.deepEqual(m15.opens[tf], { time: b![0], open: b![1] });
   }
 });
 
-test('first load is 500 candles, then only the forming candle is sent', async () => {
+test('a chart loads what it asks for, then only the forming candle is sent', async () => {
   const data = script(60_000, 700);
   ea.start(); await connected();
-  feed.open({ source: 'live', symbol: 'EURUSD.a', tf: 'M1' });
-  await until(() => bars.length === FIRST_LOAD, 'first load');
+  const first = await market.candles('EURUSD.a', 'M1', { limit: 500 });
+  assert.deepEqual(first, data.slice(-500));
   assert.equal(ea.sentBars, 500);
+  const { bars, rounds } = follow('EURUSD.a', first);
+  await until(() => rounds.length === 1, 'first update');
   const sent = ea.sentBars, jobs = ea.jobs.length;
   await until(() => ea.jobs.length >= jobs + 5, 'five updates');
   assert.ok(ea.sentBars - sent <= (ea.jobs.length - jobs) + 1, 'one bar per update');
+  assert.equal(rounds.length, 1, 'a candle that did not change is not drawn again');
 
   // The forming candle changes in place.
   const last = data.at(-1)!;
   last[2] = 1.105; last[4] = 1.104; last[5] = 51;
-  await until(() => bars.at(-1)![4] === 1.104, 'forming update');
-  assert.equal(bars.length, 500);
-  assert.deepEqual(log.at(-1), { change: 'update', n: 499, symbolLast: 1.104, length: 500 });
+  await until(() => bars.get(last[0])![4] === 1.104, 'forming update');
+  assert.deepEqual(rounds.at(-1), [last]);
 
   // A new period: the old candle gets its final values and a new one starts.
   last[4] = 1.1042;
   data.push([last[0] + 60, 1.1042, 1.1042, 1.1042, 1.1042, 1]);
-  await until(() => bars.length === 501, 'new candle');
-  assert.equal(bars[499]![4], 1.1042);
-  assert.equal(bars[500]![0], last[0] + 60);
+  await until(() => bars.size === 501, 'new candle');
+  assert.equal(bars.get(last[0])![4], 1.1042);
 });
 
-test('older history is added in front on demand and stops at the end', async () => {
-  script(60_000, 700);
+test('older history continues where the loaded candles begin, and stops at the end', async () => {
+  const data = script(1_767_000_000, 700);
   ea.start(); await connected();
-  feed.open({ source: 'live', symbol: 'EURUSD.a', tf: 'M1' });
-  await until(() => bars.length === 500, 'first load');
-  await feed.loadOlder();
-  assert.equal(bars.length, 700);
-  assert.deepEqual(log.filter((l) => l.change === 'older').map((l) => l.n), [200]);
-  assert.ok(bars.every((b, i) => i === 0 || b[0] - bars[i - 1]![0] === 60), 'no gap and no duplicate');
-  await feed.loadOlder();
-  assert.equal(bars.length, 700);
+  const bars = await market.getBars('EURUSD.a', '1', { limit: 500 });
+  const older = await market.getBars('EURUSD.a', '1', { to: bars[0]!.time - 1, limit: 500 });
+  assert.equal(older.length, 200);
+  assert.ok([...older, ...bars].every((b, i, all) => i === 0 || b.time - all[i - 1]!.time === 60_000), 'no gap and no duplicate');
+  assert.deepEqual(await market.getBars('EURUSD.a', '1', { to: older[0]!.time - 1, limit: 500 }), []);
+  assert.equal(market.toBroker(older[0]!.time, 'M1'), data[0]![0], 'MT5 time survives the way there and back');
 });
 
-test('rapid switching ignores late answers', async () => {
+test('a market that is left behind is not updated any more', async () => {
   ea.start(); await connected();
-  ea.delay = (job) => (job[1] === 'BARS' && job[2] === 'EURUSD.a' ? 250 : 20);
-  const names = ['EURUSD.a', 'GBPUSD.a', 'USDJPY.a', 'AUDUSD.a', 'EURUSD.a', 'USDJPY.a'];
-  for (const symbol of names) {
-    feed.open({ source: 'live', symbol, tf: 'M15' });
-    await new Promise((r) => setTimeout(r, 15));
+  ea.delay = () => 60;
+  const seen: string[] = [];
+  for (const symbol of ['EURUSD.a', 'GBPUSD.a', 'EURUSD.a']) {
+    const stop = market.follow(symbol, 'M1', () => seen.push(symbol), 40);
+    await new Promise((r) => setTimeout(r, 20));
+    stop();
   }
-  await until(() => bars.length === 500, 'final chart');
-  await new Promise((r) => setTimeout(r, 400));
-  assert.ok(bars.every((b) => b[4] > 80), 'only USD/JPY prices remain');
-  assert.equal(lastReply!.symbol, 'USDJPY.a');
-  assert.ok(ea.jobs.filter((j) => j[1] === 'BARS' && !['EURUSD.a', 'USDJPY.a'].includes(j[2]!)).length <= 1, 'abandoned requests never reach MT5');
+  stops.push(market.follow('USDJPY.a', 'M1', () => seen.push('USDJPY.a'), 40));
+  await until(() => seen.length, 'an update');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual([...new Set(seen)], ['USDJPY.a']);
 });
 
 test('a disconnect keeps the candles and the gap is filled afterwards', async () => {
   const data = script(60_000, 600);
   ea.start(); await connected();
-  feed.open({ source: 'live', symbol: 'EURUSD.a', tf: 'M1' });
-  await until(() => bars.length === 500, 'first load');
+  const { bars } = follow('EURUSD.a', await market.candles('EURUSD.a', 'M1', { limit: 500 }));
+  await new Promise((r) => setTimeout(r, 150));
   ea.stop();
-  await until(() => status?.bridge === 'lost' && /not connected/.test(problem ?? ''), 'lost');
-  assert.equal(bars.length, 500);
+  await until(() => market.status?.bridge === 'lost', 'lost');
+  assert.equal(bars.size, 500);
 
   // While away: the last known candle finished differently and 25 more were printed.
   data.at(-1)![4] = 1.1111;
   data[data.length - 3]![4] = 1.1222; // MT5 also corrected an earlier candle after it resynced
+  const [last, earlier] = [data.at(-1)!, data[data.length - 3]!];
   for (let i = 0; i < 25; i++) data.push([data.at(-1)![0] + 60, 1.2, 1.2, 1.2, 1.2, 9]);
   const sent = ea.sentBars;
   ea.start();
-  await until(() => bars.length === 525, 'catch up');
-  assert.equal(bars[499]![4], 1.1111);
-  assert.equal(bars[497]![4], 1.1222);
-  assert.ok(bars.every((b, i) => i === 0 || b[0] - bars[i - 1]![0] === 60));
+  await until(() => bars.size === 525, 'catch up');
+  assert.equal(bars.get(last[0])![4], 1.1111);
+  assert.equal(bars.get(earlier[0])![4], 1.1222);
   assert.ok(ea.sentBars - sent < 60, 'only the missed bars were transferred');
-  await until(() => status?.bridge === 'connected' && problem === null, 'healthy again');
+  await until(() => market.status?.bridge === 'connected', 'healthy again');
 });
 
-test('MT5 without history reports a problem instead of an empty chart', async () => {
+test('MT5 that still downloads history says so', async () => {
   ea.start(); await connected();
   ea.failWith = '4401';
-  feed.open({ source: 'live', symbol: 'EURUSD.a', tf: 'M15' });
-  await until(() => /still downloading/.test(problem ?? ''), 'message');
-  assert.equal(status?.bridge, 'connected');
+  await assert.rejects(market.candles('EURUSD.a', 'M15', { limit: 500 }), /still downloading/);
+  assert.equal(market.status?.bridge, 'connected');
   ea.failWith = null;
-  await until(() => bars.length === 500, 'recovers by itself');
+  assert.equal((await market.candles('EURUSD.a', 'M15', { limit: 500 })).length, 500);
 });
 
 test('a quiet market is not a disconnect', async () => {
   const quiet: Tick = { symbol: 'EURUSD.a', bid: 1.1, ask: 1.1002, timeMsc: 1_000_000, digits: 5 };
   ea.readTick = () => quiet;
   ea.start(); await connected();
-  feed.open({ source: 'live', symbol: 'EURUSD.a', tf: 'M15' });
-  await until(() => lastReply, 'reply');
+  const { rounds } = follow('EURUSD.a');
+  await until(() => rounds.length, 'candles');
   await new Promise((r) => setTimeout(r, 400));
-  assert.equal(status!.bridge, 'connected');
-  assert.equal(lastReply!.tick!.timeMsc, 1_000_000);
+  assert.equal(market.status!.bridge, 'connected');
+  assert.equal(market.quote('EURUSD.a')!.timeMsc, 1_000_000);
+});
+
+test('a listener may start to follow another market', async () => {
+  ea.start(); await connected();
+  let inside = 0;
+  const { rounds } = follow('EURUSD.a');
+  await until(() => rounds.length, 'a first price');
+  const again = () => { if (inside++ < 3) stops.push(market.watch('EURUSD.a', again)); };
+  stops.push(market.watch('EURUSD.a', again));
+  assert.equal(inside, 0, 'the known price arrives after watch() has returned');
+  await until(() => inside === 4, 'each listener once');
 });
 
 test('a second terminal has to wait, web pages cannot post, and foreign hosts are refused', async () => {
@@ -213,25 +223,19 @@ test('demo data never appears unless it is requested', async () => {
 test('sixteen charts update together at the pace of the real EA, and a bad one does not stop the rest', async () => {
   ea.pace = 100;
   ea.start(); await connected();
-  const shared = pooled(request);
-  const names = [...ea.symbols.keys()].slice(0, 15);
-  const updates = new Map<string, number>(), problems = new Map<string, string | null>();
-  const feeds = [...names, 'NOPE'].map((symbol) => {
-    const f = new ChartFeed(shared, {
-      bars() {}, status() {}, reply: () => updates.set(symbol, (updates.get(symbol) ?? 0) + 1), problem: (m) => problems.set(symbol, m),
-    }, undefined, { interval: 250 });
-    f.open({ source: 'live', symbol, tf: 'M5' });
-    return f;
-  });
-  try {
-    await until(() => names.every((n) => (updates.get(n) ?? 0) >= 1), 'every chart to load');
-    await new Promise((r) => setTimeout(r, 300));
-    const before = new Map(updates), started = Date.now();
-    await until(() => names.every((n) => updates.get(n)! >= before.get(n)! + 6), 'six rounds of updates');
-    assert.ok(Date.now() - started < 2600, `six rounds took ${Date.now() - started} ms`);
-    assert.match(problems.get('NOPE') ?? '', /does not provide NOPE/);
-    assert.ok(names.every((n) => problems.get(n) === null));
-  } finally {
-    for (const f of feeds) f.stop();
-  }
+  const names = [...ea.symbols.keys()].slice(0, 15), updates = new Map<string, number>();
+  const plain = market.request;
+  // Counts the answers of each chart.
+  (market as { request: Request }).request = (async (path: string, source: 'live', params: Record<string, string>, signal?: AbortSignal) => {
+    const reply = await plain(path, source, params, signal);
+    updates.set(params.symbol!, (updates.get(params.symbol!) ?? 0) + 1);
+    return reply;
+  }) as Request;
+  for (const symbol of [...names, 'NOPE']) follow(symbol, [], 'M5', 250);
+  await until(() => names.every((n) => (updates.get(n) ?? 0) >= 1), 'every chart to load');
+  await new Promise((r) => setTimeout(r, 300));
+  const before = new Map(updates), started = Date.now();
+  await until(() => names.every((n) => updates.get(n)! >= before.get(n)! + 6), 'six rounds of updates');
+  assert.ok(Date.now() - started < 2600, `six rounds took ${Date.now() - started} ms`);
+  assert.equal(updates.get('NOPE'), undefined);
 });

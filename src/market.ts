@@ -55,9 +55,9 @@ export class MarketSource implements DataProvider {
   private readonly watchers = new Map<string, Set<QuoteListener>>();
   private quoteTimer = 0;
 
-  constructor(source: Source) {
+  constructor(source: Source, request: Request = createRequest()) {
     this.source = source;
-    this.request = pooled(createRequest());
+    this.request = pooled(request);
   }
 
   // Connection
@@ -263,7 +263,7 @@ export class MarketSource implements DataProvider {
             if (e instanceof ApiFailure) this.setStatus(e.status);
           }
         }
-        this.quoteTimer = window.setTimeout(run, 2000);
+        this.quoteTimer = this.watchers.size ? window.setTimeout(run, 2000) : 0;
       };
       this.quoteTimer = window.setTimeout(run, 50);
     }

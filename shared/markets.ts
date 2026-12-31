@@ -30,19 +30,6 @@ export const MARKETS = [...MAJORS, ...CROSSES, ...OTHERS];
 export const marketById = (id: string) => MARKETS.find((m) => m.id === id);
 
 const normalize = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
-
-/** Accepts EURUSD, EUR/USD, eur usd, "gold", "nasdaq". */
-export function searchMarkets(query: string): Market[] {
-  const q = normalize(query);
-  if (!q) return MARKETS;
-  const aliases: Record<string, string> = { GOLD: 'XAUUSD', NAS100: 'NASDAQUS100USTECNDX' };
-  const starts = MARKETS.filter((m) => m.id.startsWith(q));
-  const contains = MARKETS.filter(
-    (m) => !starts.includes(m) && (m.id + ' ' + normalize(m.label) + ' ' + (aliases[m.id] ?? '')).includes(q),
-  );
-  return [...starts, ...contains];
-}
-
 const FOREX_CALC_MODES = [0, 5]; // SYMBOL_CALC_MODE_FOREX, SYMBOL_CALC_MODE_FOREX_NO_LEVERAGE
 const GOLD = /XAU|GOLD/;
 const NASDAQ = /NAS(DAQ)?[ ._-]*100|US[ ._-]*(TECH)?[ ._-]*100|USTEC|NDX|NQ100|NASDAQ|^NAS|^NQ/;
@@ -85,13 +72,4 @@ export function resolve(market: Market, symbols: SymbolInfo[], remembered?: stri
   const exact = first.name.toUpperCase() === market.id && first.tradeMode !== 0;
   if (exact || options.length === 1) return { state: 'ready', symbol: first, options };
   return { state: 'choose', options };
-}
-
-/** Pip size for forex pairs, or null for instruments that have no agreed pip. */
-export const pipSize = (market: Market): number | null =>
-  market.kind === 'other' ? null : market.quote === 'JPY' ? 0.01 : 0.0001;
-
-export function formatSpread(market: Market, bid: number, ask: number, digits: number): string {
-  const pip = pipSize(market);
-  return pip === null ? (ask - bid).toFixed(digits) : `${((ask - bid) / pip).toFixed(1)} pips`;
 }
