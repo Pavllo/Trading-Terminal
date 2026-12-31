@@ -1,0 +1,17 @@
+{
+  "name": "pulse-charts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Read-only forex charts fed by your own MetaTrader 5 terminal",
+  "type": "module",
+  "engines": { "node": ">=20.19" },
+  "scripts": {
+    "start": "node dist/server/index.js --open",
+    "build": "tsc && vite build && vite build --ssr server/index.ts --outDir dist/server",
+    "dev": "vite",
+    "test": "node --test \"test/*.test.ts\"",
+    "fixture": "node test/fixture-ea.ts"
+  },
+  "dependencies": { "lightweight-charts": "5.4.0" },
+  "devDependencies": { "@types/node": "^22.0.0", "typescript": "^7.1.2", "vite": "^8.4.6" }
+}

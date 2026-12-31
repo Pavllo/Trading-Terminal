@@ -1,0 +1,234 @@
+// Runs the actual .mq5 sources, compiled as C++ against a small stand-in for the MQL5 runtime
+// (test/ea-shim), against the real service. Skipped when there is no C++ compiler.
+import { before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { createApp } from '../server/app.ts';
+import { createRequest, type Request } from '../src/api.ts';
+import type { BarsReply, CopierStatus, Status, SymbolsReply } from '../shared/protocol.ts';
+
+const shim = new URL('./ea-shim/', import.meta.url).pathname;
+const compiler = spawnSync('c++', ['--version']).status === 0;
+
+interface Pos { id: number; symbol: string; side: string; volume: number; sl: number; tp: number }
+interface State { note: string; orders: number; positions: Pos[] }
+
+class Terminal {
+  private child: ChildProcess;
+  private waiting: ((line: string) => void)[] = [];
+  log = '';
+  constructor(ea: string, url: string, env: Record<string, string | number> = {}) {
+    this.child = spawn(`${shim}build/${ea}`, { env: { InpAddress: url, ...Object.fromEntries(Object.entries(env).map(([k, v]) => [k, String(v)])) }, stdio: ['pipe', 'pipe', 'pipe'] });
+    createInterface({ input: this.child.stdout! }).on('line', (l) => this.waiting.shift()?.(l));
+    this.child.stderr!.on('data', (d) => { this.log += d; });
+    this.child.on('exit', (code, signal) => {
+      if (signal !== 'SIGKILL') this.log += `\n${ea} exited: ${code ?? signal}`;
+      for (const w of this.waiting.splice(0)) w('{"note":"exited","orders":-1,"positions":[]}');
+    });
+  }
+  send(command: string) { this.child.stdin!.write(command + '\n'); }
+  state(): Promise<State> {
+    return new Promise((resolve) => { this.waiting.push((l) => resolve(JSON.parse(l))); this.send('state'); });
+  }
+  async until(check: (s: State) => boolean, what: string, ms = 5000): Promise<State> {
+    const end = Date.now() + ms;
+    for (;;) {
+      const s = await this.state();
+      if (check(s)) return s;
+      if (Date.now() > end) assert.fail(`Timed out: ${what}\n${JSON.stringify(s)}\n${this.log}`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+  kill() { this.child.kill('SIGKILL'); }
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe('Expert Advisor sources', { skip: !compiler && 'no C++ compiler', concurrency: 6 }, () => {
+  before(() => { execFileSync(`${shim}build.sh`); });
+
+  async function service(): Promise<{ url: string; request: Request; end: () => Promise<void>; server: Server }> {
+    const server = createApp();
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    return { url, server, request: createRequest(url), end: async () => { server.closeAllConnections(); await new Promise((r) => server.close(r)); } };
+  }
+
+  test('PulseBridge serves any symbol and timeframe from one chart', async () => {
+    const s = await service();
+    const ea = new Terminal('PulseBridge', s.url, { SUFFIX: '.a' });
+    try {
+      await ea.until((x) => x.note.startsWith('connected'), 'connect');
+      const status = await s.request<Status>('status', 'live', {});
+      assert.equal(status.broker!.server, 'FundingPips2-SIM');
+      assert.equal(status.offset, 7200);
+      const { symbols } = await s.request<SymbolsReply>('symbols', 'live', {});
+      assert.deepEqual(symbols.map((x) => x.name), ['EURUSD.a', 'USDJPY', 'XAUUSD', 'NDX100']); // no share, no custom symbol
+      assert.equal(symbols[0]!.description, 'Euro vs US Dollar'); // a tab in the description does no harm
+      for (const [symbol, tf, digits] of [['EURUSD.a', 'M15', 5], ['USDJPY', 'H4', 3], ['XAUUSD', 'D1', 2]] as const) {
+        const r = await s.request<BarsReply>('bars', 'live', { symbol, tf, count: 500, opens: 1 });
+        assert.equal(r.bars.length, 500);
+        assert.equal(r.digits, digits);
+        assert.equal(r.tick!.symbol, symbol);
+        assert.ok(r.opens.W1 && r.opens.MN1);
+        const last = r.bars.at(-1)!;
+        const live = await s.request<BarsReply>('bars', 'live', { symbol, tf, since: last[0] });
+        assert.equal(live.bars[0]![0], last[0]);
+        assert.ok(live.bars.length <= 2);
+        const older = await s.request<BarsReply>('bars', 'live', { symbol, tf, before: r.bars[0]![0] - 1, count: 500 });
+        assert.equal(older.bars.length, 500);
+        assert.ok(older.bars.at(-1)![0] < r.bars[0]![0]);
+        const end = await s.request<BarsReply>('bars', 'live', { symbol, tf, before: 1000, count: 500 });
+        assert.equal(end.bars.length, 0); // past the oldest candle is an empty page, not an error
+      }
+      await assert.rejects(s.request('bars', 'live', { symbol: 'NOPE', tf: 'M1' }), /does not provide NOPE/);
+    } finally { ea.kill(); await s.end(); }
+  });
+
+  /** A Lead with 100,000 and a follower with 50,000. */
+  async function pair(lead: Record<string, string | number> = {}, follower: Record<string, string | number> = {}) {
+    const s = await service();
+    const a = new Terminal('PulseLead', s.url, { LOGIN: 111, BALANCE: 100000, ...lead });
+    const b = new Terminal('PulseFollower', s.url, { LOGIN: 222, BALANCE: 50000, InpLeadLogin: 111, InpLive: 1, InpMaxLots: 5, InpMaxAgeSeconds: 3, ...follower });
+    return { s, a, b, end: async () => { a.kill(); b.kill(); await s.end(); } };
+  }
+
+  test('copies open, stops, partial close and close in proportion', async () => {
+    const { s, a, b, end } = await pair();
+    try {
+      await b.until((x) => x.note.startsWith('LIVE'), 'live');
+      a.send('open 501 BUY EURUSD 1.0 1.0844 1.0800 1.0900');
+      let st = await b.until((x) => x.positions.length === 1, 'copy');
+      assert.deepEqual({ ...st.positions[0], id: 0 }, { id: 0, symbol: 'EURUSD', side: 'BUY', volume: 0.5, sl: 1.08, tp: 1.09 });
+      a.send('stops 501 1.0820 0');
+      await b.until((x) => x.positions[0]!.sl === 1.082 && x.positions[0]!.tp === 0, 'new stops');
+      a.send('close 501 0.4');
+      await b.until((x) => x.positions[0]!.volume === 0.3, 'partial close');
+      a.send('open 502 SELL XAUUSD 0.5 2650.10 0 0');
+      await b.until((x) => x.positions.length === 2, 'second copy');
+      a.send('close 501');
+      st = await b.until((x) => x.positions.length === 1, 'close');
+      assert.equal(st.positions[0]!.symbol, 'XAUUSD');
+      await sleep(600);
+      assert.equal((await b.state()).orders, 5, 'open, stops, partial, open, close and nothing else');
+      const status = (await (await fetch(`${s.url}/api/copier`)).json()) as CopierStatus;
+      assert.equal(status.lead!.login, '111');
+      assert.deepEqual(status.followers.map((f) => [f.login, f.live, f.copies]), [['222', true, 1]]);
+    } finally { await end(); }
+  });
+
+  test('dry run places no orders', async () => {
+    const { a, b, end } = await pair({}, { InpLive: 0 });
+    try {
+      await b.until((x) => x.note.startsWith('dry run'), 'dry run');
+      a.send('open 501 BUY EURUSD 1.0 1.0844 0 0');
+      await sleep(1200);
+      assert.equal((await b.state()).orders, 0);
+      assert.match(b.log, /DRY RUN, would open 0\.50 lots, BUY EURUSD/);
+    } finally { await end(); }
+  });
+
+  test('refuses the wrong Lead account and the Lead account itself', async () => {
+    const cases = [
+      [{ InpLeadLogin: 999 }, /reporting account is 111, not 999/],
+      [{ LOGIN: 111 }, /Lead account itself/],
+    ] as const;
+    await Promise.all(cases.map(async ([follower, message]) => {
+      const { a, b, end } = await pair({}, follower);
+      try {
+        await b.until((x) => message.test(x.note), String(message));
+        a.send('open 501 BUY EURUSD 1.0 1.0844 0 0');
+        await sleep(900);
+        assert.equal((await b.state()).orders, 0);
+      } finally { await end(); }
+    }));
+  });
+
+  test('works between brokers, finds suffixed symbols, and warns once about FundingPips', async () => {
+    const other = { SERVER: 'ICMarkets-Live', COMPANY: 'IC Markets' };
+    const cases = [[{ ...other, SUFFIX: '.a' }, {}, true], [{}, { ...other, SUFFIX: '.pro' }, false]] as const;
+    await Promise.all(cases.map(async ([lead, follower, warns]) => {
+      const { a, b, end } = await pair(lead, follower);
+      try {
+        await b.until((x) => x.note.startsWith('LIVE'), 'live');
+        a.send(`open 501 SELL EURUSD${'SUFFIX' in lead ? lead.SUFFIX : ''} 1.0 1.0843 0 0`);
+        const st = await b.until((x) => x.positions.length === 1, 'copy');
+        assert.equal(st.positions[0]!.symbol, 'SUFFIX' in follower ? 'EURUSD.pro' : 'EURUSD');
+        assert.equal(b.log.split('ALERT').length - 1, warns ? 1 : 0);
+      } finally { await end(); }
+    }));
+  });
+
+  test('ignores trades that were already open, opened offline, or moved too far', async () => {
+    const { a, b, end } = await pair();
+    try {
+      a.send('open 400 BUY EURUSD 1.0 1.0844 0 0'); // before the Lead EA's first pass
+      await b.until((x) => x.note.startsWith('LIVE'), 'live');
+      a.send('open 401 BUY EURUSD 1.0 1.0844 0 0 600'); // ten minutes old when it first shows up
+      a.send('open 402 BUY EURUSD 1.0 1.0700 0 0'); // the market is far from its entry
+      await sleep(1500);
+      // 400 can race the first pass. If it was seen as new, one copy is correct behaviour.
+      const st = await b.state();
+      assert.ok(st.positions.length <= 1, JSON.stringify(st));
+      assert.match(b.log, /skipped BUY EURUSD, Lead position 401/);
+    } finally { await end(); }
+  });
+
+  test('a silent or empty Lead never closes copies', async () => {
+    const { a, b, end } = await pair();
+    try {
+      await b.until((x) => x.note.startsWith('LIVE'), 'live');
+      a.send('open 501 BUY EURUSD 1.0 1.0844 1.08 0');
+      await b.until((x) => x.positions.length === 1, 'copy');
+      a.send('vanish'); // positions disappear without a closing deal, as during a resync
+      await sleep(900);
+      assert.equal((await b.state()).positions.length, 1);
+      a.kill();
+      await b.until((x) => /stopped reporting/.test(x.note), 'stale', 6000);
+      assert.equal((await b.state()).positions.length, 1);
+    } finally { await end(); }
+  });
+
+  test('no duplicates: local close, refused order, requote, restart', async () => {
+    const { a, b, end } = await pair();
+    try {
+      b.send('own 77 499 BUY EURUSD 0.5'); // a copy from before a restart
+      await b.until((x) => x.note.startsWith('LIVE'), 'live');
+      a.send('open 499 BUY EURUSD 1.0 1.0844 0 0');
+      a.send('open 501 BUY EURUSD 1.0 1.0844 0 0');
+      const st = await b.until((x) => x.positions.length === 2, 'one new copy');
+      b.send(`close ${st.positions.find((p) => p.id !== 77)!.id}`); // its own stop loss was hit
+      await sleep(700);
+      assert.equal((await b.state()).positions.length, 1);
+      b.send('reject 10006');
+      a.send('open 502 BUY EURUSD 1.0 1.0844 0 0');
+      await sleep(700);
+      assert.equal((await b.state()).positions.length, 1, 'a rejected order is not repeated');
+      b.send('reject 10004');
+      a.send('open 503 BUY EURUSD 1.0 1.0844 0 0');
+      await b.until((x) => x.positions.length === 2, 'a requote is tried again');
+      await sleep(500);
+      assert.equal((await b.state()).positions.length, 2);
+    } finally { await end(); }
+  });
+
+  test('lot limits, smallest lot, and symbol pairs', async () => {
+    const { a, b, end } = await pair({}, { InpMaxLots: 0.8, InpSymbolMap: 'GER40=NOPE; NDX100 = XAUUSD' });
+    try {
+      await b.until((x) => x.note.startsWith('LIVE'), 'live');
+      a.send('open 501 BUY EURUSD 10 1.0844 0 0');
+      await b.until((x) => x.positions[0]?.volume === 0.8, 'capped');
+      a.send('open 502 BUY EURUSD 0.01 1.0844 0 0');
+      await sleep(600);
+      assert.match(b.log, /smaller than the smallest lot/);
+      assert.equal((await b.state()).positions.length, 1);
+      a.send('price NDX100 2650.1 2650.3');
+      a.send('open 503 BUY NDX100 10 2650.3 0 0');
+      const st = await b.until((x) => x.positions.length === 2, 'mapped');
+      assert.equal(st.positions[1]!.symbol, 'XAUUSD');
+      assert.equal(st.positions[1]!.volume, 0.05); // 10 lots of 1 unit at half the balance = 0.05 lots of 100
+    } finally { await end(); }
+  });
+});

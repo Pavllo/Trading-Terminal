@@ -1,0 +1,4 @@
+node_modules/
+dist/
+test/ea-shim/build/
+.DS_Store

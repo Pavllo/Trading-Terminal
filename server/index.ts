@@ -1,0 +1,27 @@
+// Starts the service and opens the app.
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createApp } from './app.ts';
+
+const HOST = '127.0.0.1';
+const port = Number(process.env.PULSE_PORT ?? 8424);
+const root = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'client');
+const url = `http://${HOST}:${port}`;
+const open = () => {
+  if (!process.argv.includes('--open') || process.env.PULSE_NO_OPEN) return;
+  const [cmd, args]: [string, string[]] =
+    process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
+  spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+};
+const server = createApp({ root });
+server.on('error', (e: NodeJS.ErrnoException) => {
+  if (e.code !== 'EADDRINUSE') throw e;
+  console.error(`Port ${port} is already in use. If Pulse Charts is already running, open ${url}`);
+  process.exit(1);
+});
+server.listen(port, HOST, () => {
+  console.log(`Pulse Charts is running at ${url}`);
+  console.log('Leave this window open. Press Ctrl+C to stop.');
+  open();
+});
