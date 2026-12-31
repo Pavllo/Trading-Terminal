@@ -3,17 +3,16 @@ import {
   CandlestickSeries, HistogramSeries, LineSeries, TickMarkType, createChartEx, defaultHorzScaleBehavior,
   type IChartApiBase, type IHorzScaleBehavior, type ISeriesApi, type Time, type UTCTimestamp,
 } from 'lightweight-charts';
-import { updateEma } from '../shared/bars.ts';
+import { indexAt, indexToTime, timeToIndex, updateEma } from '../shared/bars.ts';
 import { isDateBased, type Bar, type Timeframe } from '../shared/protocol.ts';
 import { brokerToDisplay, type BrokerRule } from '../shared/time.ts';
 import { DrawingLayer } from './drawings.ts';
+import { LevelsLayer, SkyLayer } from './layers.ts';
+import { alpha, type Paint } from './theme.ts';
 
-export const THEME = {
-  ground: '#11161a', grid: '#1b2227', line: '#2a3339', text: '#9aa5a8', bright: '#ece7da',
-  up: '#4db6a0', down: '#e2705f', ema: '#7cc0e8',
-};
-const VOLUME_UP = 'rgba(77, 182, 160, 0.32)', VOLUME_DOWN = 'rgba(226, 112, 95, 0.32)';
-const SPACING = 8, MARGIN = 6;
+const MARGIN = 6;
+/** Candles sit closer together in small charts, so that enough of them fit. */
+const spacingFor = (width: number) => Math.max(4, Math.min(8, width / 75));
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const DAYS = 'Sun Mon Tue Wed Thu Fri Sat'.split(' ');
 const two = (n: number) => String(n).padStart(2, '0');
@@ -23,15 +22,28 @@ export interface LabelClock { rule: BrokerRule; zone: string }
 
 export interface ChartHooks {
   needOlder(): void;
-  /** Index of the candle under the crosshair, or null. */
-  hover(index: number | null): void;
+  /** The candle under the crosshair, or null, and where the pointer is. */
+  hover(index: number | null, at: { x: number; y: number; price: number } | null): void;
   atLatest(yes: boolean): void;
+  /** A person panned or zoomed this chart. */
+  moved(): void;
 }
+/** What part of a chart is on screen, in terms another chart can follow. */
+export interface Window { latest: boolean; to: number; span: number; tf: Timeframe }
 
 type Weighted = { timeWeight: number; originalTime: unknown };
 
 export class PriceChart {
   readonly drawings: DrawingLayer;
+  readonly levels = new LevelsLayer();
+  private readonly sky = new SkyLayer();
+  private paint: Paint;
+  /** Right edge another chart asked for, kept until enough history is loaded to reach it. */
+  private wanted: Window | null = null;
+  private width = 0;
+  private priceLineOn = true;
+  /** The person chose a zoom level, which then stays for other pairs and timeframes. */
+  private zoomed = false;
   private readonly chart: IChartApiBase<Time>;
   private readonly candles: ISeriesApi<'Candlestick', Time>;
   private readonly volume: ISeriesApi<'Histogram', Time>;
@@ -47,8 +59,9 @@ export class PriceChart {
   private userMoved = false;
   private readonly hooks: ChartHooks;
 
-  constructor(element: HTMLElement, hooks: ChartHooks) {
+  constructor(element: HTMLElement, paint: Paint, hooks: ChartHooks) {
     this.hooks = hooks;
+    this.paint = paint;
     const display = (t: number) => this.display(t);
 
     // The stock scale puts day and month marks at UTC boundaries. This one uses the display timezone.
@@ -65,16 +78,11 @@ export class PriceChart {
 
     this.chart = createChartEx<Time, IHorzScaleBehavior<Time>>(element, new DisplayTimeScale() as unknown as IHorzScaleBehavior<Time>, {
       autoSize: true,
-      layout: { background: { color: THEME.ground }, textColor: THEME.text, fontSize: 12, fontFamily: 'system-ui, sans-serif', attributionLogo: true },
-      grid: { vertLines: { color: THEME.grid }, horzLines: { color: THEME.grid } },
-      crosshair: {
-        mode: 0,
-        vertLine: { color: '#5d6a6f', width: 1, style: 3, labelBackgroundColor: '#33404a' },
-        horzLine: { color: '#5d6a6f', width: 1, style: 3, labelBackgroundColor: '#33404a' },
-      },
-      rightPriceScale: { borderColor: THEME.line, scaleMargins: { top: 0.12, bottom: 0.08 } },
+      layout: { fontSize: 12, fontFamily: 'system-ui, sans-serif' },
+      crosshair: { mode: 0, vertLine: { width: 1, style: 3 }, horzLine: { width: 1, style: 3 } },
+      rightPriceScale: { scaleMargins: { top: 0.12, bottom: 0.08 } },
       timeScale: {
-        borderColor: THEME.line, barSpacing: SPACING, rightOffset: MARGIN, minBarSpacing: 0.4,
+        barSpacing: 8, rightOffset: MARGIN, minBarSpacing: 0.4,
         tickMarkFormatter: (t: Time, type: TickMarkType) => this.tickLabel(t as number, type),
       },
       localization: { timeFormatter: (t: Time) => this.crosshairLabel(t as number) },
@@ -85,23 +93,30 @@ export class PriceChart {
     });
     this.volume.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
     this.candles = this.chart.addSeries(CandlestickSeries, {
-      upColor: THEME.up, downColor: THEME.down, wickUpColor: THEME.up, wickDownColor: THEME.down, borderVisible: false,
-      priceLineColor: '#7c888c', priceLineStyle: 1,
+      priceLineStyle: 1,
     });
     this.emaLine = this.chart.addSeries(LineSeries, {
-      visible: false, color: THEME.ema, lineWidth: 2, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+      visible: false, lineWidth: 2, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
     });
-    this.drawings = new DrawingLayer(element);
-    this.candles.attachPrimitive(this.drawings as never);
+    this.drawings = new DrawingLayer(element, paint);
+    for (const layer of [this.sky, this.levels, this.drawings]) this.candles.attachPrimitive(layer as never);
+    this.setPaint(paint);
 
     for (const type of ['wheel', 'pointerdown', 'touchstart'] as const) {
-      element.addEventListener(type, () => { this.userMoved = true; }, { passive: true, capture: true });
+      element.addEventListener(type, () => { this.userMoved = true; this.wanted = null; }, { passive: true, capture: true });
     }
+    element.addEventListener('wheel', () => { this.zoomed = true; }, { passive: true, capture: true });
     this.chart.subscribeCrosshairMove((p) => {
       const i = p.point && p.logical !== undefined ? Math.round(p.logical) : -1;
-      this.hooks.hover(i >= 0 && i < this.bars.length ? i : null);
+      const price = p.point ? this.candles.coordinateToPrice(p.point.y) : null;
+      this.hooks.hover(i >= 0 && i < this.bars.length ? i : null, p.point && price !== null ? { ...p.point, price } : null);
     });
     this.chart.timeScale().subscribeVisibleLogicalRangeChange(() => this.checkEdges());
+    // The margin for level labels depends on the width, so a chart at its newest candle settles again.
+    this.chart.timeScale().subscribeSizeChange((width) => {
+      if (width !== this.width && this.window()?.latest) this.latest();
+      this.width = width;
+    });
   }
 
   private checkEdges(): void {
@@ -109,7 +124,31 @@ export class PriceChart {
     if (!range || !this.bars.length) return;
     this.hooks.atLatest(range.to >= this.bars.length - 1);
     if (this.userMoved && range.from < 40) this.hooks.needOlder();
+    if (this.userMoved && !this.wanted) this.hooks.moved();
   }
+
+  setPaint(paint: Paint): void {
+    this.paint = paint;
+    const { theme, line, muted, label } = paint;
+    const cross = { color: muted, labelBackgroundColor: label };
+    const grid = { color: theme.grid, visible: theme.gridOn };
+    this.chart.applyOptions({
+      layout: { background: { color: theme.ground }, textColor: muted },
+      grid: { vertLines: grid, horzLines: grid }, crosshair: { vertLine: cross, horzLine: cross },
+      rightPriceScale: { borderColor: line }, timeScale: { borderColor: line },
+    } as never);
+    this.candles.applyOptions({
+      upColor: theme.up, downColor: theme.down, wickUpColor: theme.upWick, wickDownColor: theme.downWick,
+      borderUpColor: theme.upWick, borderDownColor: theme.downWick, priceLineColor: muted,
+    });
+    this.emaLine.applyOptions({ color: paint.ema });
+    if (this.showVolume && this.bars.length) this.volume.setData(this.bars.map(this.volumeBar));
+    this.sky.setSky(theme.sky);
+    this.levels.setPaint(paint);
+    this.drawings.setPaint(paint);
+  }
+  /** One TradingView logo per page is enough. */
+  showLogo(yes: boolean): void { this.chart.applyOptions({ layout: { attributionLogo: yes } }); }
 
   setBars(bars: readonly Bar[], tf: Timeframe, digits: number, change: 'load' | 'replace' | 'older' | 'update', n: number): void {
     const before = this.shown;
@@ -133,11 +172,14 @@ export class PriceChart {
     } else {
       this.paintAll();
     }
+    this.sky.setBars(bars);
+    this.levels.setBars(bars);
     this.drawings.setBars(bars, this.tf, digits);
     if (change === 'load') {
       this.candles.priceScale().applyOptions({ autoScale: true });
       this.latest();
     }
+    if (this.wanted) this.follow(this.wanted);
     this.checkEdges();
   }
 
@@ -148,7 +190,7 @@ export class PriceChart {
     this.emaLine.setData(this.emaPeriod ? this.bars.map((b, i) => ({ time: b[0] as UTCTimestamp, value: this.ema[i]! })) : []);
   }
   private candle = ([time, open, high, low, close]: Bar) => ({ time: time as UTCTimestamp, open, high, low, close });
-  private volumeBar = ([time, open, , , close, value]: Bar) => ({ time: time as UTCTimestamp, value, color: close >= open ? VOLUME_UP : VOLUME_DOWN });
+  private volumeBar = ([time, open, , , close, value]: Bar) => ({ time: time as UTCTimestamp, value, color: alpha(close >= open ? this.paint.theme.up : this.paint.theme.down, 0.32) });
 
   setOverlays({ volume, emaPeriod }: { volume: boolean; emaPeriod: number }): void {
     this.showVolume = volume;
@@ -171,14 +213,60 @@ export class PriceChart {
   }
 
   latest(): void {
+    this.wanted = null;
     const ts = this.chart.timeScale();
     // After zooming far out on another chart, a fresh one would fill only part of the window.
     const tooWide = ts.options().barSpacing * this.bars.length < ts.width() * 0.9 && this.bars.length > 200;
-    ts.applyOptions({ rightOffset: MARGIN, ...(tooWide && { barSpacing: SPACING }) });
-    ts.scrollToPosition(MARGIN, false);
+    if (tooWide || !this.zoomed) ts.applyOptions({ barSpacing: spacingFor(ts.width()) });
+    const step = ts.options().barSpacing;
+    ts.scrollToPosition(Math.max(MARGIN, this.levels.room(ts.width(), step) / step), false);
   }
+
+  /** Moves the newest candle aside for level labels that were not there before. */
+  makeRoom(): void { if (!this.userMoved && !this.wanted) this.latest(); }
+  destroy(): void { this.chart.remove(); }
+
+  /** The visible window, or null while there is nothing on screen. */
+  window(): Window | null {
+    const range = this.range();
+    if (!range || !this.bars.length) return null;
+    return { latest: range.to >= this.bars.length - 1, to: indexToTime(this.bars, this.tf, Math.floor(range.to)), span: range.to - range.from, tf: this.tf };
+  }
+  /** Shows the same moment as another chart. With the same timeframe also the same zoom. */
+  follow(at: Window): void {
+    if (!this.bars.length) return;
+    if (at.latest) return this.latest();
+    const ts = this.chart.timeScale();
+    const index = timeToIndex(this.bars, this.tf, at.to);
+    const to = Math.max(20, index); // show the oldest candles until older ones arrive
+    this.wanted = index < 40 ? at : null;
+    this.userMoved = false;
+    if (at.tf === this.tf) ts.setVisibleLogicalRange({ from: to - at.span, to });
+    else ts.scrollToPosition(to - this.bars.length + 1, false);
+    if (this.wanted) this.hooks.needOlder();
+  }
+  /** Mirrors the crosshair of another chart. Returns the candle it lands on. */
+  ghost(time: number | null, price: number | null): number | null {
+    const i = time === null ? -1 : indexAt(this.bars, time);
+    if (i < 0) {
+      this.chart.clearCrosshairPosition();
+      return null;
+    }
+    this.priceLine(price !== null);
+    this.chart.setCrosshairPosition(price ?? this.bars[i]![4], this.bars[i]![0] as UTCTimestamp, this.candles);
+    return i;
+  }
+  /** The pointer is over this chart again, so its own crosshair is complete. */
+  ownCrosshair(): void { this.priceLine(true); }
+  private priceLine(visible: boolean): void {
+    if (visible === this.priceLineOn) return; // changing options repaints the whole chart
+    this.priceLineOn = visible;
+    this.chart.applyOptions({ crosshair: { horzLine: { visible, labelVisible: visible } } });
+  }
+
   fit(): void {
     this.userMoved = false;
+    this.wanted = null;
     this.candles.priceScale().applyOptions({ autoScale: true });
     this.chart.timeScale().fitContent();
   }

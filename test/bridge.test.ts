@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createApp } from '../server/app.ts';
 import { Bridge } from '../server/bridge.ts';
-import { ApiFailure, createRequest, type Request } from '../src/api.ts';
+import { ApiFailure, createRequest, pooled, type Request } from '../src/api.ts';
 import { ChartFeed, FIRST_LOAD } from '../src/feed.ts';
 import type { Bar, BarsReply, Status, SymbolsReply, Tick } from '../shared/protocol.ts';
 import { FixtureEa } from './fixture-ea.ts';
@@ -29,13 +29,12 @@ beforeEach(async () => {
   request = createRequest(url);
   ea = new FixtureEa(url);
   log = []; status = null; problem = null; lastReply = null; bars = [];
-  feed = new ChartFeed(request, {
+  feed = new ChartFeed(pooled(request), {
     bars: (b, change, n) => { bars = b; log.push({ change, n, symbolLast: b.at(-1)?.[4] ?? 0, length: b.length }); },
     reply: (r) => { lastReply = r; },
     status: (s) => { status = s; },
     problem: (p) => { problem = p; },
-  });
-  feed.interval = 40;
+  }, undefined, { interval: 40 });
 });
 afterEach(async () => {
   feed.stop();
@@ -209,4 +208,30 @@ test('demo data never appears unless it is requested', async () => {
   const demo = await request<BarsReply>('bars', 'demo', { symbol: 'EURUSD', tf: 'M15', count: 5 });
   assert.equal(demo.status.source, 'demo');
   await assert.rejects(request('bars', 'live', { symbol: 'EURUSD', tf: 'M15', count: 5 }));
+});
+
+test('sixteen charts update together at the pace of the real EA, and a bad one does not stop the rest', async () => {
+  ea.pace = 100;
+  ea.start(); await connected();
+  const shared = pooled(request);
+  const names = [...ea.symbols.keys()].slice(0, 15);
+  const updates = new Map<string, number>(), problems = new Map<string, string | null>();
+  const feeds = [...names, 'NOPE'].map((symbol) => {
+    const f = new ChartFeed(shared, {
+      bars() {}, status() {}, reply: () => updates.set(symbol, (updates.get(symbol) ?? 0) + 1), problem: (m) => problems.set(symbol, m),
+    }, undefined, { interval: 250 });
+    f.open({ source: 'live', symbol, tf: 'M5' });
+    return f;
+  });
+  try {
+    await until(() => names.every((n) => (updates.get(n) ?? 0) >= 1), 'every chart to load');
+    await new Promise((r) => setTimeout(r, 300));
+    const before = new Map(updates), started = Date.now();
+    await until(() => names.every((n) => updates.get(n)! >= before.get(n)! + 6), 'six rounds of updates');
+    assert.ok(Date.now() - started < 2600, `six rounds took ${Date.now() - started} ms`);
+    assert.match(problems.get('NOPE') ?? '', /does not provide NOPE/);
+    assert.ok(names.every((n) => problems.get(n) === null));
+  } finally {
+    for (const f of feeds) f.stop();
+  }
 });

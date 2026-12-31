@@ -69,6 +69,8 @@ export class Bridge implements MarketData {
   private session: string | null = null;
   private lastSeen = 0;
   private lastSent = 0;
+  private historyLimit = 2;
+  private sentHistory = false;
   private release: (() => void) | null = null;
   private broker: Status['broker'] = null;
   private clock: { server: number; at: number } | null = null;
@@ -149,6 +151,8 @@ export class Bridge implements MarketData {
 
     // The EA is single-threaded: it answers everything it was given before it polls again.
     this.settle(lines);
+    if (this.sentHistory) this.historyLimit = Date.now() - this.lastSent < 700 ? Math.min(16, this.historyLimit * 2) : 1;
+    this.sentHistory = false;
     for (const [key, job] of this.jobs) {
       if (!job.sent) continue;
       if (job.tries >= 2) this.finish(key, job, new BridgeError('mt5', 'MT5 did not answer the request.'));
@@ -160,7 +164,11 @@ export class Bridge implements MarketData {
     if (closed?.aborted) return '';
     this.lastSeen = Date.now();
 
-    const batch = this.queued().slice(0, 4);
+    // Updates are cheap. History can make MT5 download for a while and holds up everything sent with it, so
+    // how much of it goes out at once depends on how quickly the last lot came back.
+    const queued = this.queued(), slow = queued.filter((j) => j.slow);
+    const batch = [...queued.filter((j) => !j.slow).slice(0, 24), ...slow.slice(0, this.historyLimit)];
+    this.sentHistory = batch.some((j) => j.slow);
     for (const job of batch) {
       job.sent = true;
       job.tries++;

@@ -1,93 +1,140 @@
-// Wires the page together: connection, chart, watchlist, search and settings.
-import { ApiFailure, createRequest } from './api.ts';
-import { PriceChart } from './chart.ts';
-import { ChartFeed } from './feed.ts';
-import { loadDrawings, loadSettings, saveDrawings, saveSettings } from './store.ts';
+// Wires the page together: connection, charts, watchlist, search and settings.
+import { ApiFailure, createRequest, pooled } from './api.ts';
+import { $, el } from './dom.ts';
+import type { Tool } from './drawings.ts';
+import { Ladders } from './ladder.ts';
+import { buildLayoutMenu, cellStyle, gridStyle } from './layout-ui.ts';
+import { buildLazySettings } from './lazy-ui.ts';
+import { Pane, type PaneEvents } from './pane.ts';
+import { checkPeriod, loadSettings, saveDrawings, saveSettings, type Indicators, type SyncKey } from './store.ts';
+import { applyToPage } from './theme.ts';
+import { Themes } from './theme-ui.ts';
+import { layoutById, nextChart } from '../shared/layout.ts';
 import { CROSSES, MAJORS, MARKETS, OTHERS, formatSpread, marketById, resolve, searchMarkets, type Market, type Resolution } from '../shared/markets.ts';
-import {
-  TIMEFRAMES, isDateBased, type Bar, type BarsReply, type CopierStatus, type QuotesReply, type Source, type Status, type SymbolInfo, type SymbolsReply, type Tick, type Timeframe,
-} from '../shared/protocol.ts';
+import { TIMEFRAMES, isDateBased, type CopierStatus, type QuotesReply, type Source, type Status, type SymbolInfo, type SymbolsReply, type Tick, type Timeframe } from '../shared/protocol.ts';
 import { brokerToDisplay, formatOffset, resolveRule, ruleOffset, type BrokerRule, type BrokerSetting } from '../shared/time.ts';
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-function el(tag: string, props: Record<string, unknown> = {}, ...children: (Node | string)[]): HTMLElement {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (k.startsWith('aria-') || k === 'class') node.setAttribute(k, String(v));
-    else Object.assign(node, { [k]: v });
-  }
-  node.append(...children);
-  return node;
-}
-
-const request = createRequest();
+const request = pooled(createRequest());
 const settings = loadSettings();
 const save = () => saveSettings(settings);
 const narrow = matchMedia('(max-width: 760px)');
+const hidden = () => document.hidden;
 
 let source: Source = 'live';
 let status: Status | null = null;
 let serviceDown = false;
 /** Broker symbols, and the server they came from. Null until MT5 has sent them. */
 let catalog: { server: string; symbols: SymbolInfo[] } | null = null;
-let open: { market: Market; symbol: SymbolInfo } | null = null;
-let tick: Tick | null = null;
-/** Seconds between the last quote and the broker clock, and when we measured that. */
-let quoteAge: { seconds: number; at: number } | null = null;
-let hovered: number | null = null;
-let bars: readonly Bar[] = [];
-let digits = 5;
 const quotes = new Map<string, Tick>();
-const beats: boolean[] = [];
 
-// ---- Chart and feed -------------------------------------------------------------------------------
+// ---- Charts ---------------------------------------------------------------------------------------
 
-const chart = new PriceChart($('chart'), {
-  needOlder: () => void feed.loadOlder(),
-  hover: (i) => { hovered = i; renderLegend(); },
-  atLatest: (yes) => { $('latest').hidden = yes || !bars.length; },
+const themes = new Themes(settings.theme, (paint, id) => {
+  settings.theme = id;
+  save();
+  applyToPage(paint);
+  for (const p of panes) p.chart.setPaint(paint);
+  drawBeats();
 });
+const ladders = new Ladders(request, (symbol) => {
+  for (const p of panes) if (p.open?.symbol.name === symbol) p.refreshLevels();
+}, hidden);
 
-const feed = new ChartFeed(request, {
-  bars(next, change, n, d) {
-    bars = next;
-    digits = d;
-    if (change === 'older' && hovered !== null) hovered += n;
-    if (hovered !== null && hovered >= bars.length) hovered = null;
-    chart.setBars(next, settings.tf, d, change, n);
-    if (change !== 'update') {
-      const missing = chart.drawings.barsMissing();
-      if (missing) void feed.loadOlder(Math.min(5000, missing + 50));
-    }
-    renderLegend();
-  },
-  reply(reply: BarsReply) {
-    if (reply.tick) setTick(reply.tick, reply.status);
-    beats.push(reply.tick !== null && beatChanged);
-    if (beats.length > 60) beats.shift();
-    beatChanged = false;
-    chart.drawings.setOpens(settings.weeklyOpen ? reply.opens.W1 ?? null : null, settings.monthlyOpen ? reply.opens.MN1 ?? null : null);
-    renderFooter();
-  },
-  status: applyStatus,
-  problem: showNotice,
-}, () => document.hidden);
+/** The charts on screen, in the order of settings.charts. The active one takes the header's commands. */
+let panes: Pane[] = [];
+let active: Pane;
+/** The chart that was last touched. Only that one leads the others when the scroll position is shared. */
+let leader: Pane | null = null;
+const others = (pane: Pane) => panes.filter((p) => p !== pane);
 
-let beatChanged = false;
-function setTick(next: Tick, at: Status): void {
-  if (next.timeMsc !== tick?.timeMsc || next.bid !== tick.bid || next.ask !== tick.ask) {
-    beatChanged = tick !== null;
-    if (beatChanged) {
-      const mark = document.querySelector('.brand svg')!;
-      mark.classList.remove('beat');
-      requestAnimationFrame(() => mark.classList.add('beat'));
+const events: PaneEvents = {
+  activate(pane) {
+    leader = pane;
+    if (pane !== active) activate(pane);
+  },
+  tick(pane, tick, fresh) {
+    quotes.set(tick.symbol, tick);
+    if (pane === active) {
+      if (fresh) {
+        const mark = document.querySelector('.brand svg')!;
+        mark.classList.remove('beat');
+        requestAnimationFrame(() => mark.classList.add('beat'));
+      }
+      renderQuote();
+      renderFooter();
     }
-  }
-  tick = next;
-  quoteAge = next.timeMsc && at.serverTime ? { seconds: Math.max(0, at.serverTime - next.timeMsc / 1000), at: Date.now() } : null;
-  quotes.set(next.symbol, next);
+    renderWatchQuotes();
+  },
+  status: (next) => applyStatus(next),
+  changed: () => { if (!$('setup').hidden) renderSetup(); },
+  crosshair(pane, time, price) {
+    if (!settings.sync.crosshair) return;
+    for (const p of others(pane)) p.ghost(time, p.open?.symbol.name === pane.open?.symbol.name ? price : null);
+  },
+  moved(pane) {
+    if (!settings.sync.time || pane !== leader) return;
+    const at = pane.chart.window();
+    if (at) for (const p of others(pane)) p.chart.follow(at);
+  },
+  drawings(pane, list, done) {
+    const name = pane.open?.symbol.name;
+    if (!name) return;
+    for (const p of others(pane)) if (p.open?.symbol.name === name) p.chart.drawings.adopt(list);
+    if (done) saveDrawings(source, name, list);
+  },
+  tool(tool) { if (tool === null && toolInUse) setTool(null); },
+  details(pane) {
+    activate(pane);
+    renderDetails();
+    $<HTMLDialogElement>('details').showModal();
+  },
+};
+
+function activate(pane: Pane): void {
+  active = pane;
+  settings.active = settings.charts.indexOf(pane.config);
+  save();
+  for (const p of panes) p.setActive(p === pane);
+  renderHeader();
   renderQuote();
-  renderWatchQuotes();
+  renderFooter();
+  renderIndicators();
+  renderWatchlist();
+}
+
+/** Makes the charts on screen match the chosen layout. A narrow window shows only the active chart. */
+function applyLayout(): void {
+  const layout = layoutById(narrow.matches ? '1x1' : settings.layout);
+  while (settings.charts.length < layout.cells.length) {
+    settings.charts.push({ ...nextChart(settings.charts), show: { ...settings.charts[0]!.show } });
+  }
+  const shown = narrow.matches ? [settings.charts[settings.active] ?? settings.charts[0]!] : settings.charts.slice(0, layout.cells.length);
+  const kept = new Map(panes.map((p) => [p.config, p]));
+  const fresh: Pane[] = [];
+  panes = shown.map((config) => {
+    const known = kept.get(config);
+    kept.delete(config);
+    if (known) return known;
+    const pane = new Pane(config, { request, paint: themes.paint, ladders, lazy: () => settings.lazy, hidden }, events);
+    pane.setClock({ rule: brokerRule(), zone: settings.zone });
+    fresh.push(pane);
+    return pane;
+  });
+  for (const p of kept.values()) p.destroy();
+  $('charts').setAttribute('style', gridStyle(layout));
+  $('charts').replaceChildren(...panes.map((p) => p.element));
+  panes.forEach((p, i) => {
+    p.element.setAttribute('style', cellStyle(layout.cells[i]!));
+    p.chart.showLogo(i === 0);
+  });
+  for (const p of fresh) openPane(p);
+  activate(panes.find((p) => p.config === settings.charts[settings.active]) ?? panes[0]!);
+  leader = active;
+  syncLadders();
+}
+
+function syncLadders(): void {
+  ladders.want(source, panes.flatMap((p) => (p.open ? [{ symbol: p.open.symbol.name, tfs: p.ladderNeeds() }] : [])), settings.lazy.lookback);
 }
 
 // ---- Connection -----------------------------------------------------------------------------------
@@ -101,7 +148,7 @@ function syncClock(): void {
   const key = JSON.stringify([rule, settings.zone]);
   if (key === clockKey) return;
   clockKey = key;
-  chart.setClock({ rule, zone: settings.zone });
+  for (const p of panes) p.setClock({ rule, zone: settings.zone });
 }
 
 function applyStatus(next: Status | null): void {
@@ -109,20 +156,24 @@ function applyStatus(next: Status | null): void {
   if (next) status = next;
   if (next?.source === source && next.broker && catalog && next.broker.server !== catalog.server && next.bridge === 'connected') {
     // The terminal logged in somewhere else, so symbols and candles from before no longer apply.
-    feed.stop();
-    feed.forget();
     catalog = null;
-    open = null;
+    for (const p of panes) {
+      p.clear();
+      p.feed.forget();
+    }
+    ladders.clear();
   }
   syncClock();
   renderSetup();
   renderFooter();
 }
 
+/** Something MT5 said while no chart was open yet. */
+let setupNote = '';
 /** Runs whenever no chart is polling: waits for MT5, then loads the broker's symbols. */
 let connecting: AbortController | null = null;
 async function connect(): Promise<void> {
-  if (connecting || feed.active) return;
+  if (connecting || panes.some((p) => p.feed.active)) return;
   const attempt = (connecting = new AbortController());
   const from = source;
   try {
@@ -134,18 +185,20 @@ async function connect(): Promise<void> {
       if (attempt.signal.aborted) return;
       if (symbols.length) {
         catalog = { server: next.broker?.server ?? '', symbols };
-        showNotice(null);
+        setupNote = '';
         quotes.clear();
-        openMarket(marketById(settings.market)!);
+        for (const p of panes) openPane(p);
+        syncLadders();
+        renderHeader();
         renderWatchlist();
         void refreshQuotes();
-      } else showNotice('MT5 is connected but has no symbols yet. Check that it is logged in to your broker.');
+      } else setupNote = 'MT5 is connected but has no symbols yet. Check that it is logged in to your broker.';
       renderSetup();
     }
   } catch (e) {
     if (!attempt.signal.aborted && e instanceof ApiFailure) {
+      if (e.kind !== 'offline' && e.kind !== 'service') setupNote = e.message;
       applyStatus(e.status);
-      if (e.kind !== 'offline') showNotice(e.message);
     }
   } finally {
     if (connecting === attempt) connecting = null;
@@ -156,17 +209,14 @@ function setSource(next: Source): void {
   source = next;
   connecting?.abort();
   connecting = null;
-  feed.stop();
+  for (const p of panes) p.clear();
+  ladders.clear();
   catalog = null;
-  open = null;
-  tick = null;
-  quoteAge = null;
   status = null;
-  bars = [];
-  beats.length = 0;
   quotes.clear();
   $('demo-badge').hidden = next !== 'demo';
-  showNotice(null);
+  setupNote = '';
+  renderSetup();
   renderQuote();
   renderWatchlist();
   void connect();
@@ -177,54 +227,49 @@ function setSource(next: Source): void {
 const resolution = (m: Market): Resolution | null =>
   catalog && resolve(m, catalog.symbols, settings.contracts[catalog.server]?.[m.id]);
 
-function openMarket(market: Market): void {
-  if (!catalog) {
-    // Not connected yet: remember the choice and open it as soon as MT5 answers.
-    settings.market = market.id;
-    save();
-    renderWatchlist();
-    renderHeader();
-    return;
-  }
+/** Opens the market a chart is set to. Returns false when the broker lacks it or a contract must be chosen. */
+function openPane(pane: Pane): boolean {
+  if (!catalog) return false;
+  const market = marketById(pane.config.market)!;
   const r = resolution(market)!;
-  if (r.state === 'unavailable') {
-    toast(`Your broker does not offer ${market.label}.`);
-    if (!open && market.id !== 'EURUSD') openMarket(MAJORS[0]!);
-    return;
+  if (r.state !== 'ready') {
+    pane.clear();
+    if (pane === active && r.state === 'choose') pickContract(market, r.options);
+    pane.say(r.state === 'choose' ? `Your broker has several contracts for ${market.label}. Select it in the watchlist to choose one.` : `Your broker does not offer ${market.label}.`);
+    return false;
   }
-  if (r.state === 'choose') return pickContract(market, r.options);
-  settings.market = market.id;
-  save();
-  open = { market, symbol: r.symbol };
-  openChart();
+  pane.show(market, r.symbol, source, quotes.get(r.symbol.name) ?? null);
+  return true;
+}
+const targets = (key: SyncKey) => (settings.sync[key] ? panes : [active]);
+
+function openMarket(market: Market): void {
+  if (catalog) {
+    const r = resolution(market)!;
+    if (r.state === 'unavailable') return toast(`Your broker does not offer ${market.label}.`);
+    if (r.state === 'choose') return pickContract(market, r.options);
+  } // Not connected yet: remember the choice and open it as soon as MT5 answers.
+  for (const p of targets('market')) {
+    p.config.market = market.id;
+    openPane(p);
+  }
+  opened();
   if (narrow.matches) toggleWatchlist(false);
 }
-
-function openChart(): void {
-  if (!open) return;
-  if (tick?.symbol !== open.symbol.name) {
-    tick = quotes.get(open.symbol.name) ?? null;
-    quoteAge = null;
-    beats.length = 0;
+function setTimeframe(tf: Timeframe): void {
+  for (const p of targets('tf')) {
+    p.config.tf = tf;
+    openPane(p);
   }
-  hovered = null;
-  const { name } = open.symbol;
-  const at = source;
-  chart.drawings.setOpens(null, null);
-  chart.drawings.onChange = (list) => saveDrawings(at, name, list);
-  chart.drawings.setDrawings(loadDrawings(at, name));
-  feed.open({ source, symbol: name, tf: settings.tf });
+  opened();
+}
+function opened(): void {
+  save();
+  syncLadders();
   renderHeader();
   renderQuote();
   renderWatchlist();
   renderSetup();
-}
-
-function setTimeframe(tf: Timeframe): void {
-  settings.tf = tf;
-  save();
-  if (open) openChart();
-  else renderHeader();
 }
 
 function pickContract(market: Market, options: SymbolInfo[]): void {
@@ -234,9 +279,11 @@ function pickContract(market: Market, options: SymbolInfo[]): void {
       class: 'option',
       onclick: () => {
         (settings.contracts[catalog!.server] ??= {})[market.id] = s.name;
-        save();
         $<HTMLDialogElement>('picker').close();
         openMarket(market);
+        // Other charts may have been waiting for the same choice.
+        for (const p of panes) if (p.config.market === market.id && p.open?.symbol.name !== s.name) openPane(p);
+        syncLadders();
       },
     }, el('b', {}, s.name), el('span', {}, [s.description, s.path, s.tradeMode === 0 ? 'disabled by broker' : ''].filter(Boolean).join(' · ')))));
   $<HTMLDialogElement>('picker').showModal();
@@ -266,7 +313,7 @@ interface Row { market: Market; symbol: string; bid: HTMLElement; ask: HTMLEleme
 let rows: Row[] = [];
 function watchRow(m: Market, withStar: boolean): HTMLElement {
   const r = resolution(m);
-  const row = el('div', { class: `row${open?.market.id === m.id ? ' active' : ''}${r?.state === 'unavailable' ? ' off' : ''}` });
+  const row = el('div', { class: `row${active.config.market === m.id ? ' active' : ''}${r?.state === 'unavailable' ? ' off' : ''}` });
   const name = el('button', { class: 'open', onclick: () => openMarket(m) }, m.label);
   const s = withStar ? star(m) : el('span');
   if (withStar) s.onclick = () => toggleFavorite(m.id);
@@ -308,14 +355,15 @@ function toggleWatchlist(show = !settings.watchlist): void {
 let quoting = false;
 async function refreshQuotes(): Promise<void> {
   if (quoting || !catalog || !settings.watchlist || document.hidden) return;
-  const names = [...new Set(rows.map((r) => r.symbol))].filter((s) => s !== open?.symbol.name);
+  const onScreen = new Set(panes.map((p) => p.open?.symbol.name)); // these charts bring their own quotes
+  const names = [...new Set(rows.map((r) => r.symbol))].filter((s) => !onScreen.has(s));
   if (!names.length) return;
   quoting = true;
   const from = source;
   try {
     const reply = await request<QuotesReply>('quotes', from, { symbol: names });
     if (from !== source) return;
-    for (const q of reply.quotes) if (q.symbol !== open?.symbol.name) quotes.set(q.symbol, q);
+    for (const q of reply.quotes) quotes.set(q.symbol, q);
     renderWatchQuotes();
   } catch { /* the chart feed reports connection problems */ } finally {
     quoting = false;
@@ -374,36 +422,20 @@ searchInput.addEventListener('keydown', (e) => {
 // ---- Rendering ------------------------------------------------------------------------------------
 
 function renderHeader(): void {
-  const market = open?.market ?? marketById(settings.market)!;
+  const { config } = active;
+  const market = marketById(config.market)!;
   $('pair-name').textContent = market.label;
-  $('legend-pair').textContent = market.label;
-  $('legend-tf').textContent = settings.tf;
-  $('legend-symbol').textContent = open?.symbol.name ?? '';
-  $('legend').hidden = !open;
-  document.title = `${market.label} ${settings.tf} · Pulse Charts`;
-  for (const b of $('timeframes').children) b.setAttribute('aria-pressed', String(b.textContent === settings.tf));
-  $<HTMLSelectElement>('timeframe-select').value = settings.tf;
+  document.title = `${market.label} ${config.tf} · Pulse Charts`;
+  for (const b of $('timeframes').children) b.setAttribute('aria-pressed', String(b.textContent === config.tf));
+  $<HTMLSelectElement>('timeframe-select').value = config.tf;
 }
 
 function renderQuote(): void {
-  const has = !!open && !!tick?.bid;
-  $('bid').textContent = has ? tick!.bid.toFixed(tick!.digits) : '–';
-  $('ask').textContent = has ? tick!.ask.toFixed(tick!.digits) : '–';
-  $('spread').textContent = has ? formatSpread(open!.market, tick!.bid, tick!.ask, tick!.digits) : '–';
-}
-
-function renderLegend(): void {
-  const i = hovered ?? bars.length - 1;
-  const bar = bars[i];
-  if (!bar) return $('ohlc').replaceChildren();
-  const [, o, h, l, c, v] = bar;
-  const item = (label: string, value: string, cls = c >= o ? '' : 'down') => el('span', { class: cls }, `${label} `, el('b', {}, value));
-  const ema = chart.emaAt(i);
-  $('ohlc').replaceChildren(
-    item('O', o.toFixed(digits)), item('H', h.toFixed(digits)), item('L', l.toFixed(digits)), item('C', c.toFixed(digits)),
-    item('Ticks', v.toLocaleString('en-US'), 'vol'),
-    ...(ema === null ? [] : [item(`EMA ${settings.emaPeriod}`, ema.toFixed(digits), 'ema')]),
-  );
+  const { tick, open } = active;
+  const has = open && tick?.bid;
+  $('bid').textContent = has ? tick.bid.toFixed(tick.digits) : '–';
+  $('ask').textContent = has ? tick.ask.toFixed(tick.digits) : '–';
+  $('spread').textContent = has ? formatSpread(open.market, tick.bid, tick.ask, tick.digits) : '–';
 }
 
 const two = (n: number) => String(n).padStart(2, '0');
@@ -420,6 +452,7 @@ function renderFooter(): void {
   $('broker').textContent = live && status?.broker ? (status.broker.connected ? status.broker.server : `${status.broker.server}: no broker connection`) : '';
   $('quote').classList.toggle('stale', !live && state !== 'demo');
 
+  const { tick, open, quoteAge } = active;
   if (!tick?.timeMsc || !open) $('last-quote').textContent = open ? 'No quote yet' : '';
   else {
     const d = new Date(brokerToDisplay(brokerRule(), settings.zone, tick.timeMsc / 1000) * 1000);
@@ -436,11 +469,12 @@ function drawBeats(): void {
   const canvas = $<HTMLCanvasElement>('beats');
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, 240, 32);
-  ctx.strokeStyle = '#f0b64c';
+  ctx.strokeStyle = themes.paint.drawing;
   ctx.lineWidth = 2;
   ctx.lineJoin = 'round';
   ctx.beginPath();
   ctx.moveTo(0, 20);
+  const { beats } = active;
   const offset = 60 - beats.length;
   beats.forEach((hit, i) => {
     const x = (i + offset) * 4;
@@ -465,22 +499,19 @@ async function refreshCopier(): Promise<void> {
 }
 
 function renderSetup(): void {
-  const show = source === 'live' && !catalog && !bars.length;
+  const show = source === 'live' && !catalog && !panes.some((p) => p.bars.length);
   $('setup').hidden = !show;
   if (!show) return;
   const seen = status !== null && status.bridge !== 'waiting';
   $('setup-title').textContent = seen ? 'Waiting for MetaTrader 5' : 'Connect MetaTrader 5';
   $('setup-status').textContent = serviceDown
     ? 'The Pulse Charts service is not running. Start it again with npm start.'
+    : status?.bridge === 'connected' && setupNote ? setupNote
     : status?.bridge === 'connected' ? 'MT5 is connected. Reading your broker’s symbols…'
     : status?.bridge === 'lost' ? 'MT5 was connected and stopped answering. Check that it is open and PulseBridge is still on a chart.'
     : 'Waiting for MT5. Your chart opens here as soon as it connects.';
 }
 
-function showNotice(message: string | null): void {
-  $('notice').hidden = !message || !$('setup').hidden;
-  $('notice').textContent = (message ?? '') + (message && bars.length ? ' Showing the last candles received.' : '');
-}
 let toastTimer = 0;
 function toast(message: string): void {
   $('toast').textContent = message;
@@ -490,13 +521,13 @@ function toast(message: string): void {
 }
 
 function renderDetails(): void {
-  if (!open || !status) return;
-  const { market, symbol } = open;
+  if (!active.open || !status) return;
+  const { open: { market, symbol }, config: { tf }, bars, digits } = active;
   const rule = brokerRule();
   const now = Date.now() / 1000;
   const expected = ruleOffset(rule, now);
   const auto = resolveRule('auto', status.offset, now);
-  $('details-title').textContent = `${market.label}, ${settings.tf}`;
+  $('details-title').textContent = `${market.label}, ${tf}`;
   const facts: [string, string][] = [
     ['Broker symbol', symbol.name], ['Description', symbol.description || '–'], ['Price digits', String(digits)],
     ['Broker', status.broker?.company ?? '–'], ['Server', status.broker?.server ?? '–'],
@@ -517,7 +548,7 @@ function renderDetails(): void {
   select.disabled = source === 'demo';
   $('broker-time-note').textContent = status.offset !== null && expected !== status.offset
     ? `This does not match MT5, which is at ${formatOffset(status.offset)} right now.`
-    : isDateBased(settings.tf) ? 'Daily, weekly and monthly candles keep the broker’s dates.' : 'Used to turn broker candle times into your timezone.';
+    : isDateBased(tf) ? 'Daily, weekly and monthly candles keep the broker’s dates.' : 'Used to turn broker candle times into your timezone.';
   const options = resolution(market)?.options ?? [];
   $('change-contract').hidden = options.length < 2;
   $('change-contract').onclick = () => { $<HTMLDialogElement>('details').close(); pickContract(market, options); };
@@ -533,13 +564,11 @@ $('scrim').onclick = () => toggleWatchlist(false);
 $('pair').onclick = openSearch;
 $('add-market').onclick = openSearch;
 $('others-toggle').onclick = () => { settings.others = !settings.others; save(); renderWatchlist(); void refreshQuotes(); };
-$('fit').onclick = () => chart.fit();
-$('latest').onclick = () => chart.latest();
+$('fit').onclick = () => active.chart.fit();
 $('demo-start').onclick = () => setSource('demo');
 $('demo-exit').onclick = () => setSource('live');
 $('setup-url').textContent = location.origin.replace('localhost', '127.0.0.1');
 $('setup-copy').onclick = () => void navigator.clipboard.writeText($('setup-url').textContent!).then(() => { $('setup-copy').textContent = 'Copied'; });
-$('details-open').onclick = () => { renderDetails(); $<HTMLDialogElement>('details').showModal(); };
 $('broker-time').onchange = (e) => {
   settings.brokerTime[catalog?.server ?? ''] = (e.target as HTMLSelectElement).value as BrokerSetting;
   save();
@@ -561,57 +590,84 @@ for (const d of document.querySelectorAll('dialog')) d.addEventListener('pointer
   if (e.target === d && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) d.close();
 });
 
-const layer = chart.drawings;
-$('tool-level').onclick = () => layer.setTool($('tool-level').ariaPressed === 'true' ? null : 'level');
-$('tool-trend').onclick = () => layer.setTool($('tool-trend').ariaPressed === 'true' ? null : 'trend');
-layer.onTool = (tool) => {
+/** A tool works in whichever chart is clicked next. */
+let toolInUse: Tool = null;
+function setTool(tool: Tool): void {
+  toolInUse = tool;
   $('tool-level').ariaPressed = String(tool === 'level');
   $('tool-trend').ariaPressed = String(tool === 'trend');
-};
-layer.onSelect = (d) => {
-  $('selection').hidden = !d;
-  if (d) $('selection-text').textContent = d.type === 'level' ? `Level ${d.price.toFixed(digits)}` : `Trendline ${d.a.price.toFixed(digits)} to ${d.b.price.toFixed(digits)}`;
-};
-$('selection-delete').onclick = () => layer.deleteSelected();
-
-function applyOverlays(): void {
-  $<HTMLInputElement>('o-volume').checked = settings.volume;
-  $<HTMLInputElement>('o-ema').checked = settings.ema;
-  $<HTMLInputElement>('o-ema-period').value = String(settings.emaPeriod);
-  $<HTMLInputElement>('o-week').checked = settings.weeklyOpen;
-  $<HTMLInputElement>('o-month').checked = settings.monthlyOpen;
-  chart.setOverlays({ volume: settings.volume, emaPeriod: settings.ema ? settings.emaPeriod : 0 });
-  feed.wantOpens = settings.weeklyOpen || settings.monthlyOpen;
-  renderLegend();
+  for (const p of panes) if (p.chart.drawings.tool !== tool) p.chart.drawings.setTool(tool);
 }
-$('overlay-menu').addEventListener('change', () => {
-  settings.volume = $<HTMLInputElement>('o-volume').checked;
-  settings.ema = $<HTMLInputElement>('o-ema').checked;
-  const period = Math.round(Number($<HTMLInputElement>('o-ema-period').value));
-  if (period >= 2 && period <= 500) settings.emaPeriod = period;
-  settings.weeklyOpen = $<HTMLInputElement>('o-week').checked;
-  settings.monthlyOpen = $<HTMLInputElement>('o-month').checked;
+$('tool-level').onclick = () => setTool(toolInUse === 'level' ? null : 'level');
+$('tool-trend').onclick = () => setTool(toolInUse === 'trend' ? null : 'trend');
+
+const FLAGS = { levels: 'o-levels', zigzag: 'o-zigzag', volume: 'o-volume', ema: 'o-ema', weeklyOpen: 'o-week', monthlyOpen: 'o-month' } as const;
+function renderIndicators(): void {
+  const { show } = active.config;
+  for (const [key, id] of Object.entries(FLAGS)) $<HTMLInputElement>(id).checked = show[key as keyof typeof FLAGS];
+  $<HTMLInputElement>('o-ema-period').value = String(show.emaPeriod);
+}
+function setIndicators(show: Indicators): void {
+  for (const p of targets('show')) {
+    p.config.show = { ...show };
+    p.applyIndicators();
+  }
   save();
-  applyOverlays();
-  feed.wake();
+  syncLadders();
+  renderIndicators();
+}
+$('indicator-menu').addEventListener('change', () => {
+  const show = { ...active.config.show };
+  for (const [key, id] of Object.entries(FLAGS)) show[key as keyof typeof FLAGS] = $<HTMLInputElement>(id).checked;
+  const period = Math.round(Number($<HTMLInputElement>('o-ema-period').value));
+  if (checkPeriod(period)) show.emaPeriod = period;
+  setIndicators(show);
+});
+buildLazySettings(settings.lazy, () => {
+  save();
+  syncLadders();
+  for (const p of panes) p.refreshLevels();
+});
+$('lazy-open').onclick = () => { $('indicator-menu').hidePopover(); $<HTMLDialogElement>('lazy').showModal(); };
+$('lazy-close').onclick = () => $<HTMLDialogElement>('lazy').close();
+
+buildLayoutMenu(() => settings.layout, settings.sync, (id) => {
+  settings.layout = id;
+  if (settings.active >= layoutById(id).cells.length) settings.active = 0;
+  applyLayout();
+  save();
+}, (key) => {
+  save();
+  // Turning a switch on brings the other charts in line with the active one.
+  if (!settings.sync[key]) {
+    if (key === 'crosshair') for (const p of others(active)) p.ghost(null, null);
+  } else if (key === 'market') openMarket(marketById(active.config.market)!);
+  else if (key === 'tf') setTimeframe(active.config.tf);
+  else if (key === 'show') setIndicators(active.config.show);
+  else if (key === 'time') { leader = active; events.moved(active); }
 });
 
 document.addEventListener('keydown', (e) => {
   const typing = (e.target as HTMLElement).matches('input, select, textarea');
   if (typing || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
   if (e.key === '/') { e.preventDefault(); openSearch(); }
-  else if (e.key === 'Escape') layer.cancel();
-  else if (e.key === 'Delete' || e.key === 'Backspace') layer.deleteSelected();
+  else if (e.key === 'Escape') { setTool(null); for (const p of panes) p.chart.drawings.cancel(); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') active.chart.drawings.deleteSelected();
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { feed.wake(); void refreshQuotes(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  for (const p of panes) p.feed.wake();
+  void refreshQuotes();
+});
+narrow.addEventListener('change', () => {
+  settings.watchlist = !narrow.matches;
+  applyLayout();
+});
 
 if (narrow.matches) settings.watchlist = false;
-applyOverlays();
-renderHeader();
-renderWatchlist();
-renderQuote();
+applyToPage(themes.paint);
+applyLayout();
 renderSetup();
-renderFooter();
 void connect();
 setInterval(() => { renderFooter(); void connect(); }, 1000);
 setInterval(() => void refreshQuotes(), 3000);
@@ -619,4 +675,4 @@ void refreshCopier();
 setInterval(() => void refreshCopier(), 5000);
 
 // Read-only handle for the browser tests.
-Object.assign(window, { pulse: { chart, feed, settings, markets: MARKETS } });
+Object.assign(window, { pulse: { get panes() { return panes; }, get active() { return active; }, settings, ladders, markets: MARKETS } });

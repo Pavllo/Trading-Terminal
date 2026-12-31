@@ -38,6 +38,8 @@ export class FixtureEa {
   readTick: (m: DemoMarket, symbol: string) => Tick = (m, symbol) => demoTick(m, symbol, this.now());
   /** Artificial delay before answering, to test late responses. */
   delay: (job: string[]) => number = () => 0;
+  /** Pause between polls. The real EA uses a 100 ms timer. */
+  pace = 5;
   failWith: string | null = null;
   jobs: string[][] = [];
   sentBars = 0;
@@ -53,7 +55,7 @@ export class FixtureEa {
     void (async () => {
       while (!stopper.signal.aborted) {
         const ok = await this.exchange(stopper.signal).catch(() => false);
-        await new Promise((r) => setTimeout(r, ok ? 5 : 200));
+        await new Promise((r) => setTimeout(r, ok ? this.pace : 200));
       }
     })();
   }
@@ -117,6 +119,8 @@ export { openTime };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const url = process.argv[2] ?? 'http://127.0.0.1:8424';
-  new FixtureEa(url).start();
+  const ea = new FixtureEa(url);
+  ea.pace = 100;
+  ea.start();
   console.log(`Fixture bridge is feeding simulated prices to ${url}. This is not market data. Press Ctrl+C to stop.`);
 }

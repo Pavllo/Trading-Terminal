@@ -5,7 +5,8 @@ own computer. The charts and their MT5 bridge are read-only.
 
     npm start
 
-That starts the service and opens http://127.0.0.1:8424. Leave the window open; Ctrl+C stops it.
+That starts the service and opens http://127.0.0.1:8424. Leave the window open; Ctrl+C stops it. On a Mac you
+can double-click `Pulse Charts.command` instead.
 
 ## Set up once
 
@@ -33,11 +34,33 @@ The bridge adds the pairs you view to Market Watch, because MT5 only streams sym
 ## Using it
 
 - `/` opens search, `Esc` closes it. `EURUSD` and `EUR/USD` both work.
-- Click a drawing to select it, drag it or its ends to move it, press `Delete` to remove it.
-- Click the pair name on the chart for the broker symbol, contract choice and broker clock.
+- **Layout** (the window icon) shows up to 16 charts, each with its own pair and timeframe. Click a chart to make
+  it active; the header and the watchlist then act on that one. The switches beside the grid keep pair, timeframe,
+  crosshair, scroll position or indicators the same in all charts.
+- **Theme** (the moon icon) holds four built-in themes. "New theme from this one" makes your own, as many as you like.
+- Click a drawing to select it, drag it or its ends to move it, press `Delete` to remove it. Drawings appear in
+  every chart of that symbol.
+- Click the pair name on a chart for the broker symbol, contract choice and broker clock.
 - "Bridge connected" and "Last quote" are separate on purpose. Green with an old quote means the market is
   quiet or closed. Red means MT5 or the bridge stopped.
-- Settings and drawings are stored in this browser. Demo and live drawings are kept apart.
+- Settings, themes and drawings are stored in this browser. Demo and live drawings are kept apart.
+
+## Lazy Levels
+
+A port of the "Night Sky + Lazy Levels" script (v4.6) with the same rules and defaults. It reads H1, H4, D1, W1 and
+MN1 from MT5 and marks the bodies of their swings. The settings are under **Indicators**.
+
+A label such as `4H 1.08469 TS ◆ ↻2 T3 ▼FT +1H` means: timeframe and price, trend origin (TS), swing degree (◆ or
+◆◆), role reversals (↻), tests (T), waiting for its first test after a reversal (FT), and lower timeframes merged into
+this level (+). Point at a label to read it in words. Labels are shortened in small charts and while you look at
+older candles.
+
+Three things differ from TradingView on purpose:
+
+- Labels that would overlap move by a line or a column instead of a fixed 26 candles.
+- Levels come from your broker's candles, so prices and counts can differ slightly from TradingView's own feed.
+- The stars avoid the candles' real position on screen, so the script's margin settings are not needed. The sky
+  belongs to the theme, not to the indicator.
 
 ## How times are converted
 
@@ -119,6 +142,9 @@ remembered and can be changed in the chart details.
 `npm test` runs the unit and protocol tests, and needs Node 22.18 or newer. With a C++ compiler present it also
 compiles the `.mq5` sources against a small stand-in for MQL5 and runs them. `npm run fixture` plays the part of MT5
 with made-up prices while the service runs. `npm run dev` serves the frontend with hot reload.
+
+`shared/lazy.ts` holds the level rules. `test/pine-reference.ts` is a literal transcription of the script, and the
+tests compare the two on random markets.
 
 ### Bridge protocol
 

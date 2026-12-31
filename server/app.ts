@@ -25,6 +25,12 @@ async function readBody(req: IncomingMessage, limit = 16 * 1024 * 1024): Promise
   return Buffer.concat(chunks).toString('utf8');
 }
 
+const failure = (e: unknown, status: ApiError['status']): ApiError => ({
+  error: e instanceof BridgeError ? e.kind : e instanceof BadRequest || e instanceof URIError ? 'bad-request' : 'mt5',
+  message: e instanceof Error ? e.message : String(e),
+  status,
+});
+
 const symbolParam = (v: string | null): string => {
   if (!v || v.length > 64 || /[\t\r\n]/.test(v)) throw new BadRequest('Missing or invalid symbol');
   return v;
@@ -42,6 +48,20 @@ async function api(path: string, params: URLSearchParams, source: MarketData, si
   if (path === 'quotes') {
     const list = params.getAll('symbol').slice(0, 60).map(symbolParam);
     return { quotes: list.length ? await source.quotes(list, signal) : [], status: source.status() };
+  }
+  if (path === 'updates') {
+    // The newest candles of several charts at once. One that fails does not affect the others.
+    return Promise.all(params.getAll('chart').slice(0, 200).map(async (text) => {
+      try {
+        const [symbol = null, tf, since = null, opens] = text.split('\t');
+        if (!isTimeframe(tf)) throw new BadRequest('Unknown timeframe');
+        const query: BarsQuery = { symbol: symbolParam(symbol), tf, mode: 'since', time: intParam(since, 0, 32_503_680_000), count: 5000, opens: opens === '1', tick: true };
+        const result = await source.bars(query, signal);
+        return { symbol: query.symbol, tf, ...result, status: source.status() };
+      } catch (e) {
+        return failure(e, source.status());
+      }
+    }));
   }
   if (path === 'bars') {
     const tf = params.get('tf');
@@ -110,11 +130,7 @@ export function createApp({ bridge = new Bridge(), demo = new Demo(), copier = n
         await serveFile(root, decodeURIComponent(url.pathname), res);
       }
     } catch (e) {
-      const error: ApiError = {
-        error: e instanceof BridgeError ? e.kind : e instanceof BadRequest || e instanceof URIError ? 'bad-request' : 'mt5',
-        message: e instanceof Error ? e.message : String(e),
-        status: source.status(),
-      };
+      const error = failure(e, source.status());
       json({ offline: 503, timeout: 504, mt5: 502, 'bad-request': 400 }[error.error], error);
     }
   });

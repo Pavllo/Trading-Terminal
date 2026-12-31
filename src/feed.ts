@@ -39,7 +39,8 @@ const id = (k: ChartKey) => `${k.source}|${k.symbol}|${k.tf}`;
 export class ChartFeed {
   /** Ask MT5 for the current W1 and MN1 opens too. */
   wantOpens = false;
-  interval = 1000;
+  readonly interval: number;
+  private readonly first: number;
   private chart: Chart | null = null;
   private cache = new Map<string, Chart>();
   private stopper = new AbortController();
@@ -49,7 +50,10 @@ export class ChartFeed {
   private readonly events: FeedEvents;
   private readonly hidden: () => boolean;
 
-  constructor(request: Request, events: FeedEvents, hidden: () => boolean = () => false) {
+  /** `first` is how many candles to load at once, `interval` the time between updates. */
+  constructor(request: Request, events: FeedEvents, hidden: () => boolean = () => false, { first = FIRST_LOAD, interval = 1000 } = {}) {
+    this.first = first;
+    this.interval = interval;
     this.request = request;
     this.events = events;
     this.hidden = hidden;
@@ -95,7 +99,7 @@ export class ChartFeed {
         const overlap = heal || started - healedAt > HEAL_EVERY ? OVERLAP : 1;
         const since = full ? 0 : chart.bars[Math.max(0, chart.bars.length - overlap)]![0];
         const reply: BarsReply = await this.request<BarsReply>('bars', source,
-          full ? { symbol, tf, count: Math.max(FIRST_LOAD, Math.min(5000, chart.bars.length)), opens } : { symbol, tf, since, opens }, signal);
+          full ? { symbol, tf, count: Math.max(this.first, Math.min(5000, chart.bars.length)), opens } : { symbol, tf, since, opens }, signal);
         if (signal.aborted || reply.symbol !== symbol || reply.tf !== tf) return;
 
         chart.digits = reply.digits;
@@ -103,7 +107,7 @@ export class ChartFeed {
         if (full) {
           this.applyFull(chart, reply);
           // MT5 can answer with part of the history while it is still downloading the rest.
-          reload = !reply.synced && reply.bars.length < FIRST_LOAD && ++unsyncedTries <= 15;
+          reload = !reply.synced && reply.bars.length < this.first && ++unsyncedTries <= 15;
         } else {
           const from = mergeUpdate(chart.bars, reply.bars, since);
           if (from === null) { reload = true; continue; }
@@ -121,7 +125,10 @@ export class ChartFeed {
         if (e instanceof ApiFailure) this.events.status(e.status);
         this.events.problem(e instanceof Error ? e.message : String(e));
       }
-      const pause = this.hidden() ? 5000 : Math.max(50, this.interval - (Date.now() - started));
+      // All charts ask at the same moment, so their updates can travel in one request.
+      const now = Date.now();
+      const next = Math.max(50, this.interval - (now % this.interval));
+      const pause = this.hidden() ? 5000 : next;
       await new Promise<void>((resolve) => {
         const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
         const timer = setTimeout(done, pause);
