@@ -1,7 +1,7 @@
 # Pulse Charts
 
 Forex charts in your browser, fed by the MetaTrader 5 terminal you already use. Everything runs on your
-own computer. The charts and their MT5 bridge are read-only.
+own computer. The charts, the assistant and the MT5 bridge are read-only: practice trades stay in the browser.
 
     npm start
 
@@ -27,30 +27,71 @@ production build, so there is nothing to install. If you got the code from GitHu
 5. **Attach it.** Back in MT5, drag **PulseBridge** from **Navigator > Expert Advisors** onto any one chart
    and press OK. One chart is enough for all pairs and timeframes. It does not need Algo Trading.
 
+**Coming from version 1?** Repeat steps 2, 3 and 5 with the new `PulseBridge.mq5` (1.20). The old one still draws
+candles, but it cannot send the order book, ticks for the footprint, or past trades for the journal. Your themes,
+contract choices and broker clock are kept. Drawings and layouts from version 1 are not carried over.
+
 **When the first quote arrives:** the MT5 chart shows "Pulse Bridge: connected to Pulse Charts" in its top
 left corner. In the browser the setup steps disappear and EUR/USD M15 opens. The footer shows a green
-"Bridge connected" and, next to it, "Last quote" with a time that moves whenever your broker sends a tick.
+"MT5 connected" and, next to it, "Last quote" with a time that moves whenever your broker sends a tick.
 
 The bridge adds the pairs you view to Market Watch, because MT5 only streams symbols listed there.
 
-## Using it
+## What is in it
 
-- `/` opens search, `Esc` closes it. `EURUSD` and `EUR/USD` both work.
-- **Layout** (the window icon) shows up to 16 charts, each with its own pair and timeframe. Click a chart to make
-  it active; the header and the watchlist then act on that one. The switches beside the grid keep pair, timeframe,
-  crosshair, scroll position or indicators the same in all charts.
-- **Theme** (the moon icon) holds four built-in themes. "New theme from this one" makes your own, as many as you like.
-- Click a drawing to select it, drag it or its ends to move it, press `Delete` to remove it. Drawings appear in
-  every chart of that symbol.
-- Click the pair name on a chart for the broker symbol, contract choice and broker clock.
-- "Bridge connected" and "Last quote" are separate on purpose. Green with an old quote means the market is
-  quiet or closed. Red means MT5 or the bridge stopped.
-- Settings, themes and drawings are stored in this browser. Demo and live drawings are kept apart.
+- **Charts.** `/` finds a market (`EURUSD` and `EUR/USD` both work), `Esc` closes it. Up to 16 charts, each with its own
+  market and timeframe. Candles, bars, line, area, Heikin Ashi, footprint, TPO and more. Compare markets, scroll left
+  for older candles, replay the past candle by candle.
+- **Drawing.** 79 tools. Hold `Alt` for the ring of favorites, `Delete` removes what is selected. Drawings belong to a
+  market, so they stay when you change timeframe, and every chart of that market shows them.
+- **Indicators.** More than 100, with templates. Lazy Levels, period opens, CVD, volume delta, volume profiles and
+  volume bubbles are among them.
+- **Pine editor.** Write, save and backtest your own scripts. It needs one more download, see below.
+- **Practice trading.** Orders, stops and targets that you drag on the chart, size by risk, in a pretend account of
+  100,000. It also works in replay. Nothing is ever sent to MetaTrader 5.
+- **Journal.** Practice trades and the past trades of the MT5 account: results, equity curve, notes, CSV.
+- **Alerts** on a price, a line or an indicator, **watchlist**, **order book** (if your broker sends one),
+  **workspaces**, and **themes**, as many of your own as you like.
+- **Quant**, an assistant that sees your charts, draws on them and writes Pine scripts.
+
+Alerts and practice trades are watched while Pulse Charts is open in a browser. "MT5 connected" and "Last quote" are
+separate on purpose: green with an old quote means the market is quiet or closed, red means MT5 or the bridge stopped.
+Settings, drawings, workspaces and practice trades are stored in this browser. Demo and live are kept apart.
+
+Forex has no central exchange, so volume, footprint, delta and TPO count price changes from your broker, not lots.
+
+### Pine scripts
+
+    npm install
+    npm run pine
+
+This adds the [PineTS](https://github.com/LuxAlgo/PineTS) runtime and builds again. It is a separate step because
+that runtime has a stricter licence (AGPL 3.0) than the rest: using it yourself is free, but passing on a copy that
+includes it has conditions. It is an independent implementation, so a few Pine features are missing and backtests can
+differ from TradingView. Run the command again after every `npm install`.
+
+### Quant
+
+Quant uses Claude through your own Anthropic account, and Anthropic charges you for what you use. Connect it once:
+
+    ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+
+You can also paste an API key into the Quant panel. It is stored in `~/.pulse-charts/anthropic-key`, readable only by
+you, and never goes back to the page. Your messages, attached pictures and what Quant reads from the charts and the
+journal are sent to Anthropic. The default model, Claude Opus 5.6, needs 30-day data retention in that account.
+
+Without a key, an assistant you already have can do the same. Open Quant, choose **Connect an agent** and tick **Let
+agents use the charts**. Then, for example:
+
+    claude mcp add --transport http --scope user pulse-charts http://127.0.0.1:8424/mcp
+    codex mcp add pulse-charts --url http://127.0.0.1:8424/mcp
+
+Neither Quant nor an agent can place trades, not even practice ones.
 
 ## Lazy Levels
 
 A port of the "Night Sky + Lazy Levels" script (v4.6) with the same rules and defaults. It reads H1, H4, D1, W1 and
-MN1 from MT5 and marks the bodies of their swings. The settings are under **Indicators**.
+MN1 from MT5 and marks the bodies of their swings. Point at its name on the chart and press the gear for the settings.
 
 A label such as `4H 1.08469 TS ◆ ↻2 T3 ▼FT +1H` means: timeframe and price, trend origin (TS), swing degree (◆ or
 ◆◆), role reversals (↻), tests (T), waiting for its first test after a reversal (FT), and lower timeframes merged into
@@ -67,7 +108,7 @@ Three things differ from TradingView on purpose:
 ## How times are converted
 
 MT5 stamps candles with the broker's clock, not UTC. Pulse Charts keeps those times unchanged for the
-candles and converts them only when it writes a label: broker clock, then UTC, then Zagreb or UTC. Switching
+candles and converts them only for the time axis: broker clock, then UTC, then the timezone you picked. Switching
 the timezone therefore changes labels only. D1, W1 and MN1 candles always show the broker's own date.
 
 The offset MT5 reports today says nothing about last summer, so a rule is needed for older candles. On
@@ -123,7 +164,7 @@ been tested.
 
 ## Troubleshooting
 
-**Bridge connected, but no candles.** MT5 is probably still downloading history; the chart fills by itself.
+**MT5 (the bridge) is connected, but there are no candles.** MT5 is probably still downloading history; the chart fills by itself.
 If it does not within a minute: check that the MT5 status bar shows a connection to your broker, open the same
 symbol and timeframe once in MT5, and see that candles appear there. Then look at the **Experts** tab for lines
 starting with "Pulse Bridge". Also check **Tools > Options > Charts > Max bars in chart**, which limits history.
@@ -145,6 +186,7 @@ remembered and can be changed in the chart details.
 compiles the `.mq5` sources against a small stand-in for MQL5 and runs them. `npm run fixture` plays the part of MT5
 with made-up prices while the service runs. `npm run dev` serves the frontend with hot reload.
 
+The versions of the Vela packages are pinned, because `src/series.ts` and `src/history.ts` read internal fields.
 `shared/lazy.ts` holds the level rules. `test/pine-reference.ts` is a literal transcription of the script, and the
 tests compare the two on random markets.
 
@@ -156,15 +198,21 @@ tab-separated fields. The service holds an idle request for up to 0.9 s.
     PULSE version session server company connected broker_time ea_version build     EA, first line
     BEGIN id ... END id     result:  I digits synced | B time o h l c ticks | T symbol bid ask msc digits
                                      O W1|MN1 time open | S name base profit calc trade digits description path
+                                     K buy|sell price lots | X msc bid ask last volume flags
+                                     A login currency name | D past deal
     FAIL id code detail
     OK | WAIT | ERROR text                                                          service, first line
     id BARS symbol timeframe last|before|since time count tick opens
     id QUOTES symbol ...
     id SYMBOLS
+    id BOOK symbol
+    id TICKS symbol from_msc to_msc
+    id DEALS from to
 
 The service listens on 127.0.0.1 only and refuses requests that come from other websites.
 
 ## Credits
 
-Charts by [TradingView Lightweight Charts™](https://www.tradingview.com/), Apache License 2.0.
-TradingView Lightweight Charts™ Copyright (с) 2025 TradingView, Inc. https://www.tradingview.com/
+Charts by [Vela](https://velacharts.dev), Copyright (c) 2026 LuxAlgo, Apache License 2.0. Its mark on the charts has to stay
+visible. Notices and licences of everything included are in `licenses/`. Pulse Charts is not made by or connected with
+LuxAlgo, TradingView or MetaQuotes.

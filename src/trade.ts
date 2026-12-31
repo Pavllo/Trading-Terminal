@@ -361,7 +361,7 @@ const shown = new Map<HTMLCanvasElement, Shown>();
 let drag: { item: Position | Order; what: 'price' | 'sl' | 'tp'; price: number } | null = null;
 
 registerRendererLayer({
-  id: 'pulse.trades', placement: 'above-data',
+  id: 'pulse.trades', placement: 'top',
   create: () => {
     let canvas: HTMLCanvasElement;
     return {
