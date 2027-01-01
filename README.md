@@ -1,12 +1,20 @@
 # Pulse Charts
 
-Forex charts in your browser, fed by the MetaTrader 5 terminal you already use. Everything runs on your
-own computer. The charts, the assistant and the MT5 bridge are read-only: practice trades stay in the browser.
+Forex charts on your own computer, fed by the MetaTrader 5 terminal you already use. The charts, the assistant and the
+MT5 bridge are read-only: practice trades never leave Pulse Charts.
+
+**On a Mac** it is an app with a window of its own. Make it once, drag it into Applications, and open it from there:
+
+    npm install
+    npm run app
+
+This needs Apple's command line tools (`xcode-select --install`). The app is `build/Pulse Charts.app`.
+
+**On Windows**, or without the app, it runs in your browser:
 
     npm start
 
-That starts the service and opens http://127.0.0.1:8424. Leave the window open; Ctrl+C stops it. On a Mac you
-can double-click `Pulse Charts.command` instead.
+That opens http://127.0.0.1:8424. Leave the window open; Ctrl+C stops it. On a Mac, `Pulse Charts.command` does the same.
 
 ## Set up once
 
@@ -16,9 +24,10 @@ production build, so there is nothing to install. If you got the code from GitHu
     npm install
     npm run build
 
-1. **Start Pulse Charts.** Open Terminal (Mac) or PowerShell (Windows) in this folder and run `npm start`.
+1. **Start Pulse Charts.** Open the Mac app, or run `npm start` in this folder.
 2. **Copy the bridge.** In MT5 choose **File > Open Data Folder** and put `mt5/PulseBridge.mq5` in
-   `MQL5/Experts`. If the menu does not open a folder on the Mac, use Finder's **Go > Go to Folder** with
+   `MQL5/Experts`. In the Mac app, click `PulseBridge.mq5` on the first screen and press **Save**: if MT5 is installed the
+   usual way, that folder is already chosen. If the menu does not open a folder on the Mac, use Finder's **Go > Go to Folder** with
    `~/Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/Program Files/MetaTrader 5/MQL5/Experts`
 3. **Compile it.** In MT5 press **F4** to open MetaEditor, open `Experts/PulseBridge.mq5` and press **F7**.
    The last line should report 0 errors.
@@ -32,7 +41,7 @@ candles, but it cannot send the order book, ticks for the footprint, or past tra
 contract choices and broker clock are kept. Drawings and layouts from version 1 are not carried over.
 
 **When the first quote arrives:** the MT5 chart shows "Pulse Bridge: connected to Pulse Charts" in its top
-left corner. In the browser the setup steps disappear and EUR/USD M15 opens. The footer shows a green
+left corner. In Pulse Charts the setup steps disappear and EUR/USD M15 opens. The footer shows a green
 "MT5 connected" and, next to it, "Last quote" with a time that moves whenever your broker sends a tick.
 
 The bridge adds the pairs you view to Market Watch, because MT5 only streams symbols listed there.
@@ -54,9 +63,13 @@ The bridge adds the pairs you view to Market Watch, because MT5 only streams sym
   **workspaces**, and **themes**, as many of your own as you like.
 - **Quant**, an assistant that sees your charts, draws on them and writes Pine scripts.
 
-Alerts and practice trades are watched while Pulse Charts is open in a browser. "MT5 connected" and "Last quote" are
+Alerts and practice trades are watched while Pulse Charts is open. The Mac app keeps watching when you close its window;
+**Quit Pulse Charts** (Cmd+Q) ends everything, including its service. "MT5 connected" and "Last quote" are
 separate on purpose: green with an old quote means the market is quiet or closed, red means MT5 or the bridge stopped.
-Settings, drawings, workspaces and practice trades are stored in this browser. Demo and live are kept apart.
+Demo and live are kept apart.
+
+Settings, drawings, workspaces and practice trades are stored in the app, or in the browser you use. To move them from one
+to the other, open **Workspaces**, choose **Back up everything**, and open that file under **Workspaces** in the other.
 
 Forex has no central exchange, so volume, footprint, delta and TPO count price changes from your broker, not lots.
 
@@ -172,7 +185,10 @@ starting with "Pulse Bridge". Also check **Tools > Options > Charts > Max bars i
 **"BLOCKED" on the MT5 chart.** The address in step 4 is missing or different. It must be
 `http://127.0.0.1:8424`, without a slash at the end, not `localhost`.
 
-**"waiting for the Pulse Charts service".** Start it with `npm start`.
+**"waiting for the Pulse Charts service".** Open the Mac app, or run `npm start`.
+
+**The Mac app says port 8424 is in use.** An older Pulse Charts still runs in a Terminal window. Close that window and
+press **Try Again**. For anything else, **Help > Show Log** has the messages of the service.
 
 **Port 8424 is taken.** Start with `PULSE_PORT=8500 npm start` (PowerShell: `$env:PULSE_PORT=8500; npm start`),
 then use the new port in the MT5 option and in each EA's address input.
@@ -185,6 +201,11 @@ remembered and can be changed in the chart details.
 `npm test` runs the unit and protocol tests, and needs Node 22.18 or newer. With a C++ compiler present it also
 compiles the `.mq5` sources against a small stand-in for MQL5 and runs them. `npm run fixture` plays the part of MT5
 with made-up prices while the service runs. `npm run dev` serves the frontend with hot reload.
+
+The Mac app is `mac/main.swift`: a WebKit window that starts the service and stops it on quit. It carries a copy of the
+Node it was made with. `node mac/build.mjs --check` makes a separate test copy that runs the steps in `mac/check.js`:
+
+    PULSE_PORT=8425 PULSE_CHECK=mac/check.js PULSE_CHECK_OUT=/tmp "build/Pulse Charts Check.app/Contents/MacOS/Pulse Charts"
 
 The versions of the Vela packages are pinned, because `src/series.ts` and `src/history.ts` read internal fields.
 `shared/lazy.ts` holds the level rules. `test/pine-reference.ts` is a literal transcription of the script, and the

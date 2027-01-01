@@ -1,4 +1,4 @@
-// What a browser gives a page and the plain window of the Mac app (mac/main.swift) does not.
+// What the page needs in WebKit, above all in the plain window of the Mac app (mac/main.swift).
 type Ask = { postMessage(message: { kind: string; [more: string]: unknown }): Promise<unknown> };
 const mac = (window as unknown as { webkit?: { messageHandlers?: { pulse?: Ask } } }).webkit?.messageHandlers?.pulse;
 const tell = (message: Parameters<Ask['postMessage']>[0]) => void mac?.postMessage(message).catch((e: unknown) => console.warn('Mac app:', e));
@@ -30,5 +30,18 @@ if (mac) {
     Notice.permission = permission;
     const step = document.querySelector('#setup li');
     if (experts && step) step.replaceChildren('Save ', step.querySelector('a')!, '. MT5’s ', Object.assign(document.createElement('b'), { textContent: 'MQL5/Experts' }), ' folder is already chosen.');
+  });
+}
+
+// WebKit keeps showing what was on a canvas whose size is set to 0, which is how the chart library puts a layer away.
+if (navigator.vendor.startsWith('Apple')) {
+  const width = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width')!;
+  Object.defineProperty(HTMLCanvasElement.prototype, 'width', {
+    ...width,
+    set(this: HTMLCanvasElement, value: number) {
+      const was = width.get!.call(this) as number;
+      width.set!.call(this, value);
+      if (!value !== !was) this.style.visibility = value ? '' : 'hidden';
+    },
   });
 }
