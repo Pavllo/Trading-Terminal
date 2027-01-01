@@ -31,13 +31,13 @@ production build, so there is nothing to install. If you got the code from GitHu
    `~/Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/Program Files/MetaTrader 5/MQL5/Experts`
 3. **Compile it.** In MT5 press **F4** to open MetaEditor, open `Experts/PulseBridge.mq5` and press **F7**.
    The last line should report 0 errors.
-4. **Allow the address.** In MT5 open **Tools > Options > Expert Advisors**, tick **Allow WebRequest for
-   listed URL** and add exactly `http://127.0.0.1:8424`
-5. **Attach it.** Back in MT5, drag **PulseBridge** from **Navigator > Expert Advisors** onto any one chart
-   and press OK. One chart is enough for all pairs and timeframes. It does not need Algo Trading.
+4. **Attach it.** Back in MT5, drag **PulseBridge** from **Navigator > Expert Advisors** onto any one chart
+   and press OK. One chart is enough for all pairs and timeframes. It does not need Algo Trading, and
+   nothing has to be allowed in the MT5 options.
 
-**Coming from version 1?** Repeat steps 2, 3 and 5 with the new `PulseBridge.mq5` (1.20). The old one still draws
-candles, but it cannot send the order book, ticks for the footprint, or past trades for the journal. Your themes,
+**Have an older PulseBridge?** Repeat steps 2 to 4 with the new `PulseBridge.mq5` (1.30). Version 1.20 keeps working
+through the address you allowed. 1.0 and 1.1 draw candles, but cannot send the order book, ticks for the footprint, or
+past trades for the journal. Your themes,
 contract choices and broker clock are kept. Drawings and layouts from version 1 are not carried over.
 
 **When the first quote arrives:** the MT5 chart shows "Pulse Bridge: connected to Pulse Charts" in its top
@@ -182,16 +182,19 @@ If it does not within a minute: check that the MT5 status bar shows a connection
 symbol and timeframe once in MT5, and see that candles appear there. Then look at the **Experts** tab for lines
 starting with "Pulse Bridge". Also check **Tools > Options > Charts > Max bars in chart**, which limits history.
 
-**"BLOCKED" on the MT5 chart.** The address in step 4 is missing or different. It must be
-`http://127.0.0.1:8424`, without a slash at the end, not `localhost`.
+**"waiting for Pulse Charts" on the MT5 chart.** Open the Mac app, or run `npm start`. If it is open, MT5 keeps its data
+in an unusual place: start with `PULSE_MT5` set to the folder that **File > Open Data Folder** shows, or use the web address
+instead. For that, allow `http://127.0.0.1:8424` in **Tools > Options > Expert Advisors > Allow WebRequest for listed
+URL** and type the same address into the input of PulseBridge.
 
-**"waiting for the Pulse Charts service".** Open the Mac app, or run `npm start`.
+**"BLOCKED" on the MT5 chart.** An Expert Advisor uses a web address that is not allowed in the MT5 options. It must be
+`http://127.0.0.1:8424`, without a slash at the end, not `localhost`.
 
 **The Mac app says port 8424 is in use.** An older Pulse Charts still runs in a Terminal window. Close that window and
 press **Try Again**. For anything else, **Help > Show Log** has the messages of the service.
 
 **Port 8424 is taken.** Start with `PULSE_PORT=8500 npm start` (PowerShell: `$env:PULSE_PORT=8500; npm start`),
-then use the new port in the MT5 option and in each EA's address input.
+then use the new port in the MT5 option and in the address input of the trade copier. PulseBridge needs no change.
 
 **A pair says Unavailable or Choose contract.** Your broker does not offer it, or offers several. Your choice is
 remembered and can be changed in the chart details.
@@ -203,9 +206,10 @@ compiles the `.mq5` sources against a small stand-in for MQL5 and runs them. `np
 with made-up prices while the service runs. `npm run dev` serves the frontend with hot reload.
 
 The Mac app is `mac/main.swift`: a WebKit window that starts the service and stops it on quit. It carries a copy of the
-Node it was made with. `node mac/build.mjs --check` makes a separate test copy that runs the steps in `mac/check.js`:
+Node it was made with. `node mac/build.mjs --check` makes a separate test copy that runs the steps in `mac/check.js`
+(`PULSE_NO_MT5` keeps it from taking the requests MT5 sends to the real one):
 
-    PULSE_PORT=8425 PULSE_CHECK=mac/check.js PULSE_CHECK_OUT=/tmp "build/Pulse Charts Check.app/Contents/MacOS/Pulse Charts"
+    PULSE_NO_MT5=1 PULSE_PORT=8425 PULSE_CHECK=mac/check.js PULSE_CHECK_OUT=/tmp "build/Pulse Charts Check.app/Contents/MacOS/Pulse Charts"
 
 The versions of the Vela packages are pinned, because `src/series.ts` and `src/history.ts` read internal fields.
 `shared/lazy.ts` holds the level rules. `test/pine-reference.ts` is a literal transcription of the script, and the
@@ -213,8 +217,10 @@ tests compare the two on random markets.
 
 ### Bridge protocol
 
-The EA sends `POST /bridge` with the header `X-Pulse-Bridge: 1`; the service answers with work. Lines hold
-tab-separated fields. The service holds an idle request for up to 0.9 s.
+The EA writes its request to `MQL5/Files/PulseCharts/NAME.ask`; the service takes it away and answers with work in
+`NAME.reply`. Each file is written under another name first, so it appears complete. The same text can go through
+`POST /bridge` with the header `X-Pulse-Bridge: 1`. Lines hold tab-separated fields. The service holds an idle request
+for up to 0.9 s, and answers at once when a chart asks for something.
 
     PULSE version session server company connected broker_time ea_version build     EA, first line
     BEGIN id ... END id     result:  I digits synced | B time o h l c ticks | T symbol bid ask msc digits

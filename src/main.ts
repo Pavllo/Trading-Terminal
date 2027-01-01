@@ -57,11 +57,6 @@ function setup(note: string): void {
   $('setup').hidden = false;
   $('setup-status').textContent = note;
 }
-$('setup-url').textContent = `http://127.0.0.1:${location.port || '80'}`;
-$('setup-copy').onclick = async () => {
-  await navigator.clipboard.writeText($('setup-url').textContent!);
-  $('setup-copy').textContent = 'Copied';
-};
 $('demo-start').onclick = () => { sessionStorage.setItem('pulse.demo', '1'); location.reload(); };
 
 function start(): void {

@@ -18,6 +18,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define input static
@@ -84,6 +85,20 @@ inline string text(int n) { return IntegerToString(n); }
 template <class... A> void Print(A... a) { string s; ((s += text(a)), ...); fprintf(stderr, "[EA] %s\n", s.s.c_str()); }
 template <class... A> void Alert(A... a) { Print(string("ALERT "), a...); }
 template <class... A> void Comment(A... a) { string s; ((s += text(a)), ...); g_comment = s.s; }
+
+// Files below MQL5/Files, which is the folder MT5_FILES here.
+enum { FILE_READ = 1, FILE_WRITE = 2, FILE_BIN = 4, FILE_REWRITE = 512, INVALID_HANDLE = -1 };
+inline std::string file_path(const string &n) { const char *root = getenv("MT5_FILES"); std::string p = std::string(root ? root : "/nonexistent") + "/" + n.s; for (auto &c : p) if (c == '\\') c = '/'; return p; }
+inline std::vector<FILE *> g_files;
+inline bool FolderCreate(const string &n) { return mkdir(file_path(n).c_str(), 0755) == 0; }
+inline int FileOpen(const string &n, int flags) { FILE *f = fopen(file_path(n).c_str(), flags & FILE_WRITE ? "wb" : "rb"); if (!f) { g_error = 5004; return INVALID_HANDLE; } g_files.push_back(f); return (int)g_files.size() - 1; }
+inline void FileClose(int h) { fclose(g_files[h]); }
+inline uint FileWriteArray(int h, const Array<char> &a) { return (uint)fwrite(a.v.data(), 1, a.v.size(), g_files[h]); }
+inline uint FileReadArray(int h, Array<char> &a) { a.v.clear(); char buf[65536]; size_t n; while ((n = fread(buf, 1, sizeof buf, g_files[h])) > 0) a.v.insert(a.v.end(), buf, buf + n); return (uint)a.v.size(); }
+inline bool FileIsExist(const string &n) { return access(file_path(n).c_str(), F_OK) == 0; }
+inline bool FileDelete(const string &n) { return unlink(file_path(n).c_str()) == 0; }
+inline bool FileMove(const string &a, int, const string &b, int) { return rename(file_path(a).c_str(), file_path(b).c_str()) == 0; }
+inline void Sleep(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
 // A blocking HTTP POST, like WebRequest. The service being down returns -1.
 inline int WebRequest(const string &, const string &url, const string &headers, int timeout, const Array<char> &data, Array<char> &result, string &) {

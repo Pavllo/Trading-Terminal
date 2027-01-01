@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.ts';
+import { Bridge } from './bridge.ts';
+import { Mailbox } from './mailbox.ts';
 
 const HOST = '127.0.0.1';
 const port = Number(process.env.PULSE_PORT ?? 8424);
@@ -14,7 +16,8 @@ const open = () => {
     process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
   spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
 };
-const server = createApp({ root });
+const bridge = new Bridge();
+const server = createApp({ root, bridge });
 server.on('error', (e: NodeJS.ErrnoException) => {
   if (e.code !== 'EADDRINUSE') throw e;
   console.error(`Port ${port} is already in use. If Pulse Charts is already running, open ${url}`);
@@ -22,6 +25,8 @@ server.on('error', (e: NodeJS.ErrnoException) => {
 });
 server.listen(port, HOST, () => {
   console.log(`Pulse Charts is running at ${url}`);
+  // Two services would take each other's requests from MT5, so a test copy on another port leaves them alone.
+  if (!process.env.PULSE_NO_MT5) new Mailbox(bridge);
   // The Mac app holds the other end of stdin. When the app is gone, so is its service.
   if (process.env.PULSE_APP) return void process.stdin.on('close', () => process.exit()).resume();
   console.log('Leave this window open. Press Ctrl+C to stop.');

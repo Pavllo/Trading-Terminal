@@ -138,9 +138,11 @@ test('a market that is left behind is not updated any more', async () => {
   ea.delay = () => 60;
   const seen: string[] = [];
   for (const symbol of ['EURUSD.a', 'GBPUSD.a', 'EURUSD.a']) {
-    const stop = market.follow(symbol, 'M1', () => seen.push(symbol), 40);
+    let left = false;
+    const stop = market.follow(symbol, 'M1', () => { if (left) seen.push(symbol); }, 40);
     await new Promise((r) => setTimeout(r, 20));
     stop();
+    left = true;
   }
   stops.push(market.follow('USDJPY.a', 'M1', () => seen.push('USDJPY.a'), 40));
   await until(() => seen.length, 'an update');

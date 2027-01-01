@@ -53,7 +53,7 @@ export class FixtureEa {
   /** Pause between polls. The real EA uses a 100 ms timer. */
   pace = 5;
   failWith: string | null = null;
-  version = '1.20';
+  version = '1.30';
   /** Deals of the account, as the EA would send them, without the leading "D". */
   deals: (string | number)[][] = pastDeals(Math.floor(Date.now() / 1000));
   jobs: string[][] = [];

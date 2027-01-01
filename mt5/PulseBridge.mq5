@@ -2,21 +2,25 @@
 //| PulseBridge.mq5                                                  |
 //| Read-only market data bridge for Pulse Charts.                   |
 //|                                                                  |
-//| Attach it to any one chart. It asks the local Pulse Charts       |
-//| service what to read and answers with candles, quotes, ticks and |
-//| the order book for any broker symbol, and with the list of past  |
-//| deals for the journal. It contains no trading calls.             |
+//| Attach it to any one chart. It asks Pulse Charts on this computer|
+//| what to read and answers with candles, quotes, ticks and the     |
+//| order book for any broker symbol, and with the list of past      |
+//| deals for the journal. Both sides pass small files through       |
+//| MQL5/Files/PulseCharts. It contains no trading calls.            |
 //+------------------------------------------------------------------+
 #property copyright "Pulse Charts"
-#property version   "1.20"
+#property version   "1.30"
 #property description "Read-only market data bridge for Pulse Charts."
-#property description "Allow the address below in Tools > Options > Expert Advisors."
+#property description "Nothing has to be filled in or allowed."
 
-input string InpAddress = "http://127.0.0.1:8424"; // Pulse Charts address
+input string InpAddress = ""; // Leave empty. Only if files do not work: http://127.0.0.1:8424
 
 #define PROTOCOL        "1"
-#define EA_VERSION      "1.20"
-#define TIMER_MS        100
+#define EA_VERSION      "1.30"
+#define FOLDER          "PulseCharts\\"
+#define TIMER_MS        25
+#define FILE_TIMEOUT_MS 3000
+#define PICKUP_MS       700   // a running Pulse Charts takes a request away sooner than this
 #define HTTP_TIMEOUT_MS 5000
 #define RETRY_MS        1000
 #define MAX_BARS        5000
@@ -27,6 +31,7 @@ string g_session;       // stays the same while the EA is on this chart
 string g_outbox;        // results waiting for the next request
 string g_note;          // last message shown, so the log is not flooded
 ulong  g_retry_at;
+ulong  g_count;         // numbers the files, so that an old answer is never taken for a new one
 string g_books[];       // order books this EA listens to
 ulong  g_book_used[];
 
@@ -37,12 +42,15 @@ int OnInit()
    g_outbox   = "";
    g_note     = "";
    g_retry_at = 0;
+   g_count    = GetTickCount64();
+   if(InpAddress == "")
+      FolderCreate("PulseCharts");
    if(!EventSetMillisecondTimer(TIMER_MS))
      {
       Print("Pulse Bridge: could not start the timer, error ", GetLastError());
       return(INIT_FAILED);
      }
-   Note("connecting to " + InpAddress);
+   Note("looking for Pulse Charts");
    return(INIT_SUCCEEDED);
   }
 
@@ -83,23 +91,12 @@ bool Exchange()
 
    char   data[];
    char   result[];
-   string result_headers = "";
    int size = StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8) - 1; // without the final zero
    ArrayResize(data, size);
 
-   ResetLastError();
-   int status = WebRequest("POST", InpAddress + "/bridge",
-                           "Content-Type: text/plain; charset=utf-8\r\nX-Pulse-Bridge: 1\r\n",
-                           HTTP_TIMEOUT_MS, data, result, result_headers);
-   if(status != 200)
+   if(!(InpAddress == "" ? SendFile(data, result) : SendHttp(data, result)))
      {
-      int error = GetLastError();
       g_retry_at = GetTickCount64() + RETRY_MS;
-      if(error == 4014)
-         Note("BLOCKED. Open Tools > Options > Expert Advisors, tick 'Allow WebRequest for listed URL' and add " + InpAddress);
-      else
-         Note("waiting for the Pulse Charts service at " + InpAddress
-              + " (HTTP " + IntegerToString(status) + ", error " + IntegerToString(error) + ")");
       return(false);
      }
 
@@ -119,6 +116,69 @@ bool Exchange()
       if(StringLen(lines[i]) > 0)
          HandleJob(lines[i]);
    return(true);
+  }
+
+//+------------------------------------------------------------------+
+//| The two ways to Pulse Charts                                     |
+//+------------------------------------------------------------------+
+// Writes NAME.ask and waits for NAME.reply. Renaming makes each file appear complete.
+bool SendFile(char &data[], char &result[])
+  {
+   g_count++;
+   string name = FOLDER + g_session + "-" + IntegerToString((long)g_count);
+   ResetLastError();
+   int file = FileOpen(name + ".tmp", FILE_WRITE | FILE_BIN);
+   if(file == INVALID_HANDLE)
+     {
+      Note("cannot write to MQL5/Files, error " + IntegerToString(GetLastError()));
+      return(false);
+     }
+   FileWriteArray(file, data);
+   FileClose(file);
+   if(!FileMove(name + ".tmp", 0, name + ".ask", FILE_REWRITE))
+     {
+      Note("cannot write to MQL5/Files, error " + IntegerToString(GetLastError()));
+      FileDelete(name + ".tmp");
+      return(false);
+     }
+
+   ulong started = GetTickCount64();
+   while(!FileIsExist(name + ".reply"))
+     {
+      ulong waited = GetTickCount64() - started;
+      if(IsStopped() || waited > FILE_TIMEOUT_MS || (waited > PICKUP_MS && FileIsExist(name + ".ask")))
+        {
+         FileDelete(name + ".ask");
+         Note("waiting for Pulse Charts. Open the app.");
+         return(false);
+        }
+      Sleep(waited < 50 ? 1 : 5);
+     }
+   file = FileOpen(name + ".reply", FILE_READ | FILE_BIN);
+   if(file == INVALID_HANDLE)
+      return(false);
+   FileReadArray(file, result);
+   FileClose(file);
+   FileDelete(name + ".reply");
+   return(true);
+  }
+
+bool SendHttp(char &data[], char &result[])
+  {
+   string result_headers = "";
+   ResetLastError();
+   int status = WebRequest("POST", InpAddress + "/bridge",
+                           "Content-Type: text/plain; charset=utf-8\r\nX-Pulse-Bridge: 1\r\n",
+                           HTTP_TIMEOUT_MS, data, result, result_headers);
+   if(status == 200)
+      return(true);
+   int error = GetLastError();
+   if(error == 4014)
+      Note("BLOCKED. Open Tools > Options > Expert Advisors, tick 'Allow WebRequest for listed URL' and add " + InpAddress);
+   else
+      Note("waiting for Pulse Charts at " + InpAddress
+           + " (HTTP " + IntegerToString(status) + ", error " + IntegerToString(error) + ")");
+   return(false);
   }
 
 //+------------------------------------------------------------------+

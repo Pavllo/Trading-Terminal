@@ -4,9 +4,14 @@ import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Server } from 'node:http';
 import { createApp } from '../server/app.ts';
+import { Bridge } from '../server/bridge.ts';
+import { Mailbox } from '../server/mailbox.ts';
 import { createRequest, type Request } from '../src/api.ts';
 import type { BarsReply, BookReply, CopierStatus, DealsReply, Status, SymbolsReply, TicksReply } from '../shared/protocol.ts';
 
@@ -87,6 +92,36 @@ describe('Expert Advisor sources', { skip: !compiler && 'no C++ compiler', concu
       await assert.rejects(s.request('bars', 'live', { symbol: 'NOPE', tf: 'M1' }), /does not provide NOPE/);
       for (const tf of ['M2', 'M10', 'H3', 'H12']) assert.equal((await s.request<BarsReply>('bars', 'live', { symbol: 'USDJPY', tf, count: 5 })).bars.length, 5, tf);
     } finally { ea.kill(); await s.end(); }
+  });
+
+  test('PulseBridge works through files, with no address, and survives a restart of the app', async () => {
+    const files = mkdtempSync(join(tmpdir(), 'pulse-mt5-')), folder = join(files, 'PulseCharts');
+    mkdirSync(folder);
+    const ea = new Terminal('PulseBridge', '', { MT5_FILES: files });
+    let box: Mailbox | null = null;
+    try {
+      await ea.until((x) => x.note === 'waiting for Pulse Charts. Open the app.', 'says that the app is closed');
+      for (let round = 0; round < 2; round++) {
+        const bridge = new Bridge();
+        box = new Mailbox(bridge, () => [folder]);
+        await ea.until((x) => x.note.startsWith('connected') && bridge.status().bridge === 'connected', `connect ${round}`, 10_000);
+        const page = { symbol: 'EURUSD', tf: 'M15', mode: 'last', time: 0, count: 500, opens: true, tick: true } as const;
+        assert.equal((await bridge.bars(page)).bars.length, 500);
+        const times: number[] = [];
+        for (let i = 0; i < 40; i++) {
+          const at = performance.now();
+          assert.equal((await bridge.bars({ ...page, count: 2 })).tick!.symbol, 'EURUSD');
+          times.push(performance.now() - at);
+        }
+        times.sort((a, b) => a - b);
+        assert.ok(times[20]! < 100, `an update took ${times[20]} ms`);
+        box.close();
+        box = null;
+      }
+      await ea.until((x) => x.note.startsWith('waiting'), 'notices that the app closed', 8000);
+      await sleep(50);
+      assert.ok(readdirSync(folder).length <= 1, 'leaves nothing behind');
+    } finally { box?.close(); ea.kill(); rmSync(files, { recursive: true, force: true }); }
   });
 
   test('PulseBridge sends depth, ticks and past deals', async () => {
