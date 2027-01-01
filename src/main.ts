@@ -150,6 +150,7 @@ function adjustRoom(sizes: Map<string, number>): void {
 const folded = new Set<string>();
 function foldList(cell: ChartCell, tries = 30): void {
   const small = cell.host.clientWidth < SMALL, button = cell.host.querySelector<HTMLButtonElement>('.vela-ind-fold');
+  cell.host.classList.toggle('p-small', small);
   if (small === folded.has(cell.id) || app.ws.cell(cell.id) !== cell) return;
   if (!button?.offsetParent) { if (tries) setTimeout(() => foldList(cell, tries - 1), 400); return; } // not drawn yet
   if ((button.getAttribute('aria-label') === 'Hide indicator legend') === small) button.click();

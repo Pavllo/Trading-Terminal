@@ -22,7 +22,7 @@ document.querySelector('.p-pine .name').click();
 await new Promise((r) => setTimeout(r, 400));
 [...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === 'New strategy').click();
 await new Promise((r) => setTimeout(r, 400));
-[...document.querySelectorAll('.p-pine button')].find((b) => b.textContent.trim() === 'Add to chart').click();
+[...document.querySelectorAll('.p-pine button')].find((b) => b.textContent.trim() === 'Add to chart' || b.textContent.trim() === 'Update on chart').click();
 return 'started';
 //// pineresult 0.5
 return document.querySelector('.p-pine .out').innerText.replace(/\s+/g, ' ').slice(0, 300);

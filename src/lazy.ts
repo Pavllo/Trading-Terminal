@@ -119,6 +119,8 @@ registerNativeIndicator({
 
 /** Below this width in pixels, level labels are cut to timeframe and price. */
 const NARROW = 520;
+/** And below this, the HH and LL of the zigzag would only cover the candles. */
+const TINY = 300;
 
 registerRendererLayer({
   id: 'pulse.lazy', placement: 'above-data', repaintOnCursor: true,
@@ -194,7 +196,7 @@ registerRendererLayer({
           for (const p of data.points) ctx.lineTo(x(p.at), y(p.price));
           ctx.stroke();
         }
-        if (data.look.labels) {
+        if (data.look.labels && width >= TINY) {
           ctx.font = '10px system-ui, sans-serif';
           ctx.textAlign = 'center';
           for (const p of data.points) if (p.label) write(p.label, x(p.at), y(p.price) - p.side * 12, mix(ground, ink, 0.62));
