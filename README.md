@@ -1,6 +1,6 @@
 # Pulse Charts
 
-Forex charts on your own computer, fed by the MetaTrader 5 terminal you already use. The charts, the assistant and the
+Forex charts on your own computer, fed by the MetaTrader 5 terminal you already use. The charts and the
 MT5 bridge are read-only: practice trades never leave Pulse Charts. Copying trades between your accounts is a separate
 part that stays off until you switch it on.
 
@@ -51,7 +51,7 @@ The bridge adds the pairs you view to Market Watch, because MT5 only streams sym
 
 - **Charts.** `/` finds a market (`EURUSD` and `EUR/USD` both work), `Esc` closes it. Up to 16 charts, each with its own
   market and timeframe. Candles, bars, line, area, Heikin Ashi, footprint, TPO and more. Compare markets, scroll left
-  for older candles, replay the past candle by candle.
+  for older candles. **Replay** plays the past candle by candle, or drag its slider: all charts and indicators follow.
 - **Drawing.** 79 tools. Hold `Alt` for the ring of favorites, `Delete` removes what is selected. Drawings belong to a
   market, so they stay when you change timeframe, and every chart of that market shows them.
 - **Indicators.** More than 100, with templates. Lazy Levels, period opens, CVD, volume delta, volume profiles and
@@ -63,7 +63,6 @@ The bridge adds the pairs you view to Market Watch, because MT5 only streams sym
 - **Accounts.** All your MT5 accounts with their profit targets and loss limits, and a trade copier between them, see below.
 - **Alerts** on a price, a line or an indicator, **watchlist**, **order book** (if your broker sends one),
   **workspaces**, and **themes**, as many of your own as you like.
-- **Quant**, an assistant that sees your charts, draws on them and writes Pine scripts.
 
 Alerts and practice trades are watched while Pulse Charts is open. The Mac app keeps watching when you close its window;
 **Quit Pulse Charts** (Cmd+Q) ends everything, including its service. "MT5 connected" and "Last quote" are
@@ -84,24 +83,6 @@ This adds the [PineTS](https://github.com/LuxAlgo/PineTS) runtime and builds aga
 that runtime has a stricter licence (AGPL 3.0) than the rest: using it yourself is free, but passing on a copy that
 includes it has conditions. It is an independent implementation, so a few Pine features are missing and backtests can
 differ from TradingView. Run the command again after every `npm install`.
-
-### Quant
-
-Quant uses Claude through your own Anthropic account, and Anthropic charges you for what you use. Connect it once:
-
-    ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-
-You can also paste an API key into the Quant panel. It is stored in `~/.pulse-charts/anthropic-key`, readable only by
-you, and never goes back to the page. Your messages, attached pictures and what Quant reads from the charts and the
-journal are sent to Anthropic. The default model, Claude Opus 5.6, needs 30-day data retention in that account.
-
-Without a key, an assistant you already have can do the same. Open Quant, choose **Connect an agent** and tick **Let
-agents use the charts**. Then, for example:
-
-    claude mcp add --transport http --scope user pulse-charts http://127.0.0.1:8424/mcp
-    codex mcp add pulse-charts --url http://127.0.0.1:8424/mcp
-
-Neither Quant nor an agent can place trades, not even practice ones.
 
 ## Lazy Levels
 
@@ -153,7 +134,7 @@ One MT5 holds one signed-in account, so each account needs its own.
 
 **Copying is off until you switch it on.** `PulseCopier` is the only part of Pulse Charts that can place orders, and does so only
 when three things are true: a leading account is chosen, this account is on **Live**, and **Algo Trading** is pressed in its
-MT5. The assistant cannot change any of them.
+MT5.
 
 1. Choose the account you trade on under **Copy trades from**.
 2. Set the others to **Test**. The **Experts** tab of their MT5 then says what they *would* open. Check lots and symbols.

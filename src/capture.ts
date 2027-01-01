@@ -13,14 +13,14 @@ async function canvasOf(url: string): Promise<HTMLCanvasElement> {
   return c;
 }
 /** Every chart on screen in one picture. */
-export async function wholePicture(): Promise<HTMLCanvasElement> {
+async function wholePicture(): Promise<HTMLCanvasElement> {
   const url = app.ws.screenshot();
   if (!url) throw new Error('No image');
   return canvasOf(url);
 }
 const name = () => `${app.symbol} ${app.cell.timeframe} ${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.png`;
 async function download(c: HTMLCanvasElement): Promise<void> { saveFile(name(), await toBlob(c)); }
-export async function copyPicture(c: HTMLCanvasElement): Promise<void> {
+async function copyPicture(c: HTMLCanvasElement): Promise<void> {
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': toBlob(c) })]);
     app.toast('The picture is copied.', 'success');
@@ -31,7 +31,7 @@ export async function copyPicture(c: HTMLCanvasElement): Promise<void> {
 }
 
 /** Lets the person drag a rectangle over the charts. */
-export async function selectPart(): Promise<{ canvas: HTMLCanvasElement; box: DOMRect } | null> {
+async function selectPart(): Promise<{ canvas: HTMLCanvasElement; box: DOMRect } | null> {
   const whole = await wholePicture(), frame = gridBox();
   const cover = el('div', { class: 'p-cover', tabIndex: -1 }), box = el('div', { class: 'p-cut' }), hint = el('p', {}, 'Drag over the part you want. Esc cancels.');
   cover.append(hint, box);

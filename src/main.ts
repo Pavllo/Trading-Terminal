@@ -23,7 +23,6 @@ import './trade.ts';
 import './journal.ts';
 import './book.ts';
 import './pine.ts';
-import './quant.ts';
 import { toVela } from './theme.ts';
 import { adoptTheme, firstTheme, paintCandles, paintVolume } from './themes.ts';
 import './alerts.ts';
@@ -75,7 +74,7 @@ function start(): void {
     theme: toVela(app.theme),
     persist: key,
     storage,
-    sidebar: { top: ['pulse.watchlist', 'pulse.alerts', '|', 'pulse.order', 'pulse.book', 'pulse.journal', 'pulse.accounts', '|', 'pulse.pine', 'pulse.quant', '|', 'panels'], bottom: ['objects', 'dataWindow', '|', 'pulse.themes', 'actions'] },
+    sidebar: { top: ['pulse.watchlist', 'pulse.alerts', '|', 'pulse.order', 'pulse.book', 'pulse.journal', 'pulse.accounts', '|', 'pulse.pine', '|', 'panels'], bottom: ['objects', 'dataWindow', '|', 'pulse.themes', 'actions'] },
     drawings: { clearOnSymbolChange: true },
     sync: { drawings: true },
     formatters: { price: (value, ctx) => (ctx.surface !== 'statusLine' && ctx.surface !== 'drawing' && isStudyValue(value, ctx.mintick) ? readable(value) : ctx.fallback()) },

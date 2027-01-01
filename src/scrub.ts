@@ -2,8 +2,7 @@
 // resets the view. Here the same candles are cut at another place while the indicators stay and follow, and the chart
 // glides to its new position. This reaches into the library, whose version is pinned for that reason.
 import type { OHLCV, Vela } from '@luxalgo/vela';
-import { toMt5 } from '../shared/frames.ts';
-import { TF_SECONDS } from '../shared/protocol.ts';
+import { closeOf, completeBy } from '../shared/frames.ts';
 import { app } from './app.ts';
 
 interface Indicator { hidden?: boolean; renderHandle?: unknown; native?: unknown; model?: unknown; pendingCause?: string; pendingStructural?: boolean; session?: { notifyBars(reason: 'complete'): void } | null }
@@ -17,20 +16,6 @@ interface Inside {
 const inside = (chart: Vela) => (chart as unknown as { orchestrator: Inside }).orchestrator;
 const shared = () => app.ws.replay as unknown as { session: { clock: number } | null; bus: { emit(event: 'replay:start', e: { cursorTime: number; remaining: number }): void } };
 const still = matchMedia('(prefers-reduced-motion: reduce)');
-
-/** When a candle that opened at this moment is complete. */
-export function closeOf(open: number, timeframe: string): number {
-  const tf = toMt5(timeframe);
-  if (tf !== 'MN1') return open + (tf ? TF_SECONDS[tf] : 0) * 1000;
-  const d = new Date(open);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
-}
-/** How many candles were complete by a moment. */
-export function completeBy(bars: readonly { time: number }[], timeframe: string, clock: number): number {
-  let low = 0, high = bars.length;
-  while (low < high) { const mid = (low + high) >> 1; if (closeOf(bars[mid]!.time, timeframe) <= clock) low = mid + 1; else high = mid; }
-  return low;
-}
 
 /** Every candle a chart holds, also the ones that the replay has not shown yet. */
 export const tapeOf = (chart: Vela): OHLCV[] => { const o = inside(chart); return o.replayQueue ? [...o.rawBars, ...o.replayQueue] : o.rawBars; };

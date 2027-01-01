@@ -348,42 +348,7 @@ body { margin: 0; height: 100dvh; overflow: hidden; }
 .p-wide { width: min(1000px, 94vw) !important; max-width: none !important; }
 .p-max { position: fixed !important; inset: 0 !important; z-index: 40; width: auto !important; max-width: none !important; }
 
-/* Quant */
-.p-body a { color: var(--accent); }
 .command { overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.p-copy { display: flex; align-items: flex-start; gap: 8px; }
-.p-copy .command { flex: 1; margin: 0; }
-.p-connect h4 { margin-top: 16px; }
-.p-quant { display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; }
-.p-start { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; }
-.p-start h3 { margin-bottom: 12px; }
-.ideas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
-.ideas button { display: flex; flex-direction: column; gap: 2px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px; background: none; text-align: left; cursor: pointer; }
-.ideas button:hover { border-color: var(--accent); background: var(--soft); }
-.ideas b { font-weight: 600; }
-.p-quant [data-slot='ai-conversation'] { flex: 1; min-height: 0; }
-.p-ask { padding: 8px 12px 10px; }
-.p-ask .tools { display: inline-flex; gap: 2px; }
-.p-ask textarea { background: none !important; border: 0 !important; }
-.p-ask .foot { display: block; margin-top: 6px; }
-.p-attached { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.p-attached img { max-width: 180px; max-height: 120px; border: 1px solid var(--line); border-radius: 6px; }
-.p-file { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; }
-.p-update { margin: 0 !important; color: var(--muted); }
-.p-quant [data-slot='ai-tool'] img { display: block; max-width: 100%; }
-.p-out { max-height: 220px; margin: 0; overflow: auto; font: 11.5px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.p-quant .problem { padding: 10px 12px; border-left: 3px solid var(--bad); background: var(--raised); }
-.p-quant .problem div { margin-top: 8px; }
-.p-pinecode i { font-style: normal; }
-.p-pinecode .comment { color: var(--muted); }
-.p-pinecode :is(.string, .color) { color: var(--code-string); }
-.p-pinecode .number { color: var(--code-number); }
-.p-pinecode :is(.keyword, .type) { color: var(--code-keyword); }
-.p-pinecode :is(.builtin, .call) { color: var(--code-name); }
-@media (max-width: 480px) { .ideas { grid-template-columns: 1fr; } }
-.p-body [data-slot='button'] { color: revert-layer; font: revert-layer; }
-.p-ask textarea:focus-visible { outline: none !important; }
-.p-quant [data-slot='ai-conversation-content'] { gap: 12px; }
 
 /* In a small chart the market and timeframe matter more than the coins and the market hours. */
 .p-small :is(.vela-sl-avatar, .vela-sl-market) { display: none; }

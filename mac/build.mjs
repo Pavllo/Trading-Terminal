@@ -37,7 +37,6 @@ const plist = {
   CFBundleName: 'Pulse Charts', CFBundleDisplayName: 'Pulse Charts', CFBundleIdentifier: id, CFBundleExecutable: 'Pulse Charts', CFBundlePackageType: 'APPL',
   CFBundleShortVersionString: version, CFBundleVersion: version, CFBundleIconFile: 'icon', CFBundleInfoDictionaryVersion: '6.0', CFBundleDevelopmentRegion: 'en',
   LSMinimumSystemVersion: '13.0', LSApplicationCategoryType: 'public.app-category.finance', NSPrincipalClass: 'NSApplication', NSHighResolutionCapable: true,
-  NSMicrophoneUsageDescription: 'To speak to Quant instead of typing.', NSSpeechRecognitionUsageDescription: 'To turn what you say to Quant into text.',
 };
 const value = (v) => (v === true ? '<true/>' : `<string>${v}</string>`);
 writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>

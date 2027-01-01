@@ -13,7 +13,7 @@ import { openReport, strategyReport, type Report } from './report.ts';
 import { read, write } from './store.ts';
 
 interface Version { at: number; source: string }
-export interface Script { id: string; name: string; source: string; favorite: boolean; updated: number; versions: Version[]; /** Written by the Quant chat or a connected agent. */ assistant?: boolean }
+export interface Script { id: string; name: string; source: string; favorite: boolean; updated: number; versions: Version[]; }
 const KEY = 'pulse.scripts', DRAFT = 'pulse.scriptdraft', PREFIX = 'pine-', KEEP = 50;
 const START: Script[] = [
   { id: 'ribbon', name: 'EMA ribbon', favorite: false, updated: 0, versions: [], source: `//@version=6
@@ -167,36 +167,7 @@ registerLegendAction({
 // The panel
 
 let show = (next: typeof open): void => { open = next; write(DRAFT, open); };
-/** Puts code from elsewhere (the chat) into the editor as a new script. */
-export function openInEditor(name: string, source: string): void {
-  app.ws.context().togglePanel('pulse.pine', true);
-  show({ id: null, name, source });
-}
 const currentProblem = () => problems.get(slot(app.cell.id, running()));
-export interface Outcome { name: string; source: string; problem: string | null; report: Report | null; plots: Record<string, number | null>; onChart: boolean }
-export async function outcomeOf(): Promise<Outcome> {
-  const p = currentProblem(), cell = app.cell.id, last = reports.get(slot(cell, running()))?.run;
-  return { name: open.name, source: open.source, problem: p ? `${p.line ? `Line ${p.line}: ` : ''}${p.message}` : null, report: await reportOf(cell, running()), plots: { ...last?.plots }, onChart: !!handleOf(running()) };
-}
-/** Saves a script that the assistant wrote and runs it on the active chart. Its own earlier version of the same name is replaced; a script of yours never is. */
-export async function runFor(name: string, source: string): Promise<Outcome> {
-  if (!available) throw new Error('The Pine runtime is not installed. The person can add it with "npm run pine" in the pulse-charts folder.');
-  const now = Date.now(), mine = stored();
-  // What is open and not saved yet is kept as a script of its own.
-  if (unsaved() && !STARTERS.includes(open.source)) {
-    if (mine) change(mine.id, (s) => ({ ...s, source: open.source, updated: now, versions: [...s.versions, { at: s.updated || now, source: s.source }].slice(-KEEP) }));
-    else save([...list(), { id: id(), name: open.name, source: open.source, favorite: false, updated: now, versions: [] }]);
-  }
-  const old = list().find((s) => s.assistant && s.name === name);
-  let sid = old?.id;
-  if (old) change(old.id, (s) => ({ ...s, source, updated: now, versions: s.source === source ? s.versions : [...s.versions, { at: s.updated, source: s.source }].slice(-KEEP) }));
-  else { sid = id(); save([...list(), { id: sid, name, source, favorite: false, updated: now, versions: [], assistant: true }]); }
-  show({ id: sid!, name, source });
-  await run();
-  if (!currentProblem()) await new Promise((r) => setTimeout(r, 400)); // the first result follows right after
-  refresh('state');
-  return outcomeOf();
-}
 const STARTERS = [NEW_INDICATOR, NEW_STRATEGY, NEW_LIBRARY];
 
 type Tab = 'Problems' | 'Logs' | 'Backtest';

@@ -52,11 +52,6 @@ async function loadPast(): Promise<void> {
 }
 const accounts = (): [string, string][] => [['all', 'All accounts'], ['practice', 'Practice account'], ...(pastAccount ? [['mt5', `MT5 ${pastAccount.login}`] as [string, string]] : []), ...(saved.own.length ? [['own', 'Added by hand'] as [string, string]] : [])];
 const everything = () => [...practiceEntries(), ...past, ...saved.own];
-/** Every closed trade since a moment, newest first, for the assistant. */
-export async function closedSince(from: number): Promise<{ list: Entry[]; error: string }> {
-  await loadPast();
-  return { list: everything().filter((t) => t.closed >= from).sort((a, b) => b.closed - a.closed), error: pastError };
-}
 function chosen(): Entry[] {
   const from = periodStart(view.period, new Date());
   return everything().filter((t) => (view.account === 'all' || t.account === view.account) && t.closed >= from).sort((a, b) => b.closed - a.closed);

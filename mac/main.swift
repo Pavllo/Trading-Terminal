@@ -203,9 +203,6 @@ final class Page: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate
     panel.canChooseDirectories = parameters.allowsDirectories
     panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
   }
-  func webView(_ web: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-    decisionHandler(origin.host == "127.0.0.1" && type == .microphone ? .grant : .deny) // macOS still asks the first time
-  }
 
   // Files: fetched first, then the person picks the place.
   func webView(_ web: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }

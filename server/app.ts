@@ -3,13 +3,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { isTimeframe, type ApiError } from '../shared/protocol.ts';
-import type { ToolReply } from '../shared/tools.ts';
 import about from '../package.json' with { type: 'json' };
 import { AccountError, Accounts } from './accounts.ts';
-import { Agents } from './agents.ts';
 import { Bridge, BridgeError, type BarsQuery, type MarketData } from './bridge.ts';
 import { Demo } from './demo.ts';
-import { Quant, QuantError } from './quant.ts';
 import { Terminals } from './terminals.ts';
 
 const MIME: Record<string, string> = {
@@ -111,7 +108,7 @@ async function serveFile(root: string, path: string, res: ServerResponse): Promi
   }
 }
 
-export function createApp({ bridge = new Bridge(), demo = new Demo(), accounts = new Accounts(), terminals = new Terminals(), quant = new Quant(), agents = new Agents(), root = '' }: { bridge?: Bridge; demo?: MarketData; accounts?: Accounts; terminals?: Terminals; quant?: Quant; agents?: Agents; root?: string } = {}): Server {
+export function createApp({ bridge = new Bridge(), demo = new Demo(), accounts = new Accounts(), terminals = new Terminals(), root = '' }: { bridge?: Bridge; demo?: MarketData; accounts?: Accounts; terminals?: Terminals; root?: string } = {}): Server {
   return createServer(async (req, res) => {
     const gone = new AbortController();
     res.on('close', () => { if (!res.writableFinished) gone.abort(); });
@@ -131,34 +128,17 @@ export function createApp({ bridge = new Bridge(), demo = new Demo(), accounts =
         const body = await readBody(req);
         const reply = await bridge.poll(body, gone.signal);
         if (!res.destroyed) res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(reply);
-      } else if (url.pathname === '/mcp') {
-        // Programs on this computer have no Origin. A web page always has one, and is turned away.
-        if (req.headers.origin && !own(req.headers.origin, req.headers.host)) return void res.writeHead(403).end();
-        if (req.method !== 'POST') return void res.writeHead(405, { Allow: 'POST' }).end();
-        if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return void res.writeHead(415).end();
-        const reply = await agents.mcp(parse(await readBody(req)), req.headers, gone.signal);
-        if (reply.body === undefined) res.writeHead(reply.code).end();
-        else json(reply.code, reply.body);
-      } else if (/^\/api\/(quant|agents|accounts)/.test(url.pathname)) {
+      } else if (url.pathname === '/api/accounts') {
+        // Only the app's own page can send this header.
         if (req.headers['x-pulse'] !== '1' || (req.headers.origin && !own(req.headers.origin, req.headers.host))) return void res.writeHead(403).end();
-        const post = req.method === 'POST', path = url.pathname.slice(5);
-        if (path === 'quant' && !post) json(200, await quant.status());
-        else if (path === 'quant/key' && post) json(200, await quant.setKey(String((parse(await readBody(req)) as { key?: unknown }).key ?? '')));
-        else if (path === 'quant/chat' && post) await quant.chat(await readBody(req, 64 * 1024 * 1024), res, gone.signal);
-        else if (path === 'accounts') {
-          if (post) {
-            const v = parse(await readBody(req)) as { put?: unknown; remove?: unknown; settings?: object; open?: unknown };
-            if (v.put) accounts.put(v.put);
-            if (v.remove) accounts.remove(String(v.remove));
-            if (v.settings) accounts.set(v.settings);
-            if (v.open) await terminals.open(String(v.open), accounts.status().accounts.find((a) => a.login === v.open)?.server ?? '');
-          }
-          json(200, { ...accounts.status(terminals.state), canOpen: terminals.supported, busy: terminals.busy });
+        if (req.method === 'POST') {
+          const v = parse(await readBody(req)) as { put?: unknown; remove?: unknown; settings?: object; open?: unknown };
+          if (v.put) accounts.put(v.put);
+          if (v.remove) accounts.remove(String(v.remove));
+          if (v.settings) accounts.set(v.settings);
+          if (v.open) await terminals.open(String(v.open), accounts.status().accounts.find((a) => a.login === v.open)?.server ?? '');
         }
-        else if (path === 'agents' && !post) json(200, agents.status());
-        else if (path === 'agents/next' && post) json(200, await agents.next(gone.signal));
-        else if (path === 'agents/done' && post) { const { id, reply } = parse(await readBody(req)) as unknown as { id: string; reply: ToolReply }; json(200, { ok: agents.finish(id, reply) }); }
-        else res.writeHead(404).end();
+        json(200, { ...accounts.status(terminals.state), canOpen: terminals.supported, busy: terminals.busy });
       } else if (req.method !== 'GET') {
         res.writeHead(405).end();
       } else if (url.pathname === '/api/app') {
@@ -173,7 +153,6 @@ export function createApp({ bridge = new Bridge(), demo = new Demo(), accounts =
       }
     } catch (e) {
       if (e instanceof AccountError) return void json(400, { message: e.message });
-      if (e instanceof QuantError) return void json(e.code, { message: e.message });
       const error = failure(e, source.status());
       json({ offline: 503, timeout: 504, mt5: 502, 'old-ea': 501, 'bad-request': 400 }[error.error], error);
     }

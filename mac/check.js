@@ -29,9 +29,6 @@ return document.querySelector('.p-pine .out').innerText.replace(/\s+/g, ' ').sli
 //// order 1
 pulse.ws.context().togglePanel('pulse.order', true);
 return true;
-//// quant 1
-pulse.ws.context().togglePanel('pulse.quant', true);
-return true;
 //// journal 1
 pulse.ws.context().togglePanel('pulse.journal', true);
 return true;
