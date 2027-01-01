@@ -6,10 +6,10 @@ import { MARKETS, marketById, resolve, type Market as Known } from '../shared/ma
 import { isDateBased, type Bar, type BarsReply, type QuotesReply, type Source, type Status, type SymbolInfo, type SymbolsReply, type Tick, type Timeframe } from '../shared/protocol.ts';
 import { brokerToUtc, resolveRule, ruleOffset, type BrokerRule, type BrokerSetting } from '../shared/time.ts';
 import { ApiFailure, createRequest, pooled, type Request } from './api.ts';
+import { pause } from './clock.ts';
 import { saveSettings, settings } from './store.ts';
 
 const PAGE = 5000;
-const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type Kind = 'Forex' | 'Metals' | 'Indices' | 'Energies' | 'Crypto' | 'Stocks' | 'Other';
 /** Something that can be charted. The id is what charts, drawings and alerts are saved under. */
@@ -53,7 +53,7 @@ export class MarketSource implements DataProvider {
   onUndecided: (id: string) => void = () => {};
   private symbols: SymbolInfo[] = [];
   private readonly watchers = new Map<string, Set<QuoteListener>>();
-  private quoteTimer = 0;
+  private asking = false;
 
   constructor(source: Source, request: Request = createRequest()) {
     this.source = source;
@@ -259,26 +259,29 @@ export class MarketSource implements DataProvider {
       const known = this.ticks.get(symbol);
       if (known && set.has(listener)) listener(known);
     });
-    if (!this.quoteTimer) {
-      const run = async () => {
-        const symbols = [...this.watchers.keys()];
-        for (let i = 0; i < symbols.length; i += 60) {
-          try {
-            const reply = await this.request<QuotesReply>('quotes', this.source, { symbol: symbols.slice(i, i + 60) });
-            this.setStatus(reply.status);
-            reply.quotes.forEach((q) => this.tick(q));
-          } catch (e) {
-            if (e instanceof ApiFailure) this.setStatus(e.status);
-          }
-        }
-        this.quoteTimer = this.watchers.size ? window.setTimeout(run, 2000) : 0;
-      };
-      this.quoteTimer = window.setTimeout(run, 50);
-    }
+    if (!this.asking) void this.askQuotes();
     return () => {
       set.delete(listener);
       if (!set.size) this.watchers.delete(symbol);
     };
+  }
+  private async askQuotes(): Promise<void> {
+    this.asking = true;
+    await pause(50);
+    while (this.watchers.size) {
+      const symbols = [...this.watchers.keys()];
+      for (let i = 0; i < symbols.length; i += 60) {
+        try {
+          const reply = await this.request<QuotesReply>('quotes', this.source, { symbol: symbols.slice(i, i + 60) });
+          this.setStatus(reply.status);
+          reply.quotes.forEach((q) => this.tick(q));
+        } catch (e) {
+          if (e instanceof ApiFailure) this.setStatus(e.status);
+        }
+      }
+      await pause(2000);
+    }
+    this.asking = false;
   }
   quote(ticker: string): Tick | null {
     const i = this.find(ticker);

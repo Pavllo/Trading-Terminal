@@ -12,7 +12,9 @@ export function read<T>(key: string, fallback: T): T {
     return fallback;
   }
 }
+let replaced = false;
 export function write(key: string, value: unknown): void {
+  if (replaced) return;
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private window or full storage */ }
 }
 
@@ -40,6 +42,17 @@ export const saveSettings = () => write('pulse.settings', { ...read<object>('pul
 
 export const loadThemes = (): Theme[] => read<unknown[]>('pulse.themes', []).map(checkTheme).filter((t): t is Theme => !!t);
 export const saveThemes = (list: Theme[]) => write('pulse.themes', list);
+
+/** Everything that is remembered here, to take to another browser or to the Mac app. */
+export const backup = (): string => JSON.stringify({ pulseBackup: 1, saved: new Date().toISOString(), data: { ...localStorage } });
+/** Puts a backup in place of everything. What the page on screen still wants to save no longer counts. */
+export function restore(data: Record<string, unknown>): void {
+  localStorage.clear();
+  for (const [key, text] of Object.entries(data)) if (typeof text === 'string') localStorage.setItem(key, text);
+  replaced = true;
+  location.reload();
+}
+export const isReplaced = (): boolean => replaced;
 
 /** Demo and live keep separate workspaces, drawings, alerts and paper accounts. */
 export const keyFor = (source: Source, name: string) => `pulse2.${source}.${name}`;

@@ -6,7 +6,7 @@ import type { WorkspaceState } from '@luxalgo/vela/workspace';
 import type { Source } from '../shared/protocol.ts';
 import { app } from './app.ts';
 import { ICONS, askText, button, confirmDialog, el, iconButton, id, openDialog, openMenu, pickFile, saveFile, svg } from './dom.ts';
-import { keyFor, read, write } from './store.ts';
+import { backup, isReplaced, keyFor, read, restore, write } from './store.ts';
 
 interface Entry { id: string; name: string; changed: number }
 let source: Source = 'live';
@@ -29,6 +29,7 @@ export function openWorkspaces(of: Source): { key: string; storage: VelaStorage 
     storage: {
       get: () => localStorage.getItem(docKey(current.id)),
       set: (_, value) => {
+        if (isReplaced()) return;
         try { localStorage.setItem(docKey(current.id), value); } catch { app.toast('This browser has no room left to save the workspace.', 'error'); }
         save(list().map((e) => (e.id === current.id ? { ...e, changed: Date.now() } : e)));
       },
@@ -85,15 +86,17 @@ function manage(): void {
     const search = el<HTMLInputElement>('input', { type: 'search', placeholder: 'Search workspaces', class: 'wide', oninput: () => { filter = search.value.toLowerCase(); draw(); } });
     draw();
     body.append(search, rows, el('div', { class: 'p-actions' },
+      button('Back up everything', () => saveFile(`Pulse Charts ${new Date().toISOString().slice(0, 10)}.backup.json`, (flush(), backup()), 'application/json'), 'btn', { title: 'Workspaces, drawings, themes, alerts, practice trades and notes in one file' }),
       button('Open a file…', async () => {
         const file = await pickFile('.json,application/json');
         if (!file) return;
         try {
           const doc = JSON.parse(await file.text());
+          if (doc?.pulseBackup === 1 && doc.data) return confirmDialog('Restore a backup', 'Workspaces, drawings, themes, alerts, practice trades and notes here are replaced by the ones in the file.', 'Restore', () => restore(doc.data));
           if (doc?.pulseWorkspace !== 1 || !doc.state) throw new Error();
           close();
           switchTo(create(String(doc.name ?? 'Shared workspace').slice(0, 80), doc.state));
-        } catch { app.toast('That file is not a Pulse Charts workspace.', 'error'); }
+        } catch { app.toast('That file is not from Pulse Charts.', 'error'); }
       }),
       button('New workspace', () => askText('New workspace', 'New workspace', 'Create', (name) => { const doc = blank(); close(); switchTo(create(name, doc)); }), 'btn primary')));
   }, { closeOnInteractOutside: false });

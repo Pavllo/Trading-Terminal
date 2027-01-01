@@ -1,4 +1,5 @@
 import type { ApiError, BarsReply, Source, Status } from '../shared/protocol.ts';
+import { pause } from './clock.ts';
 
 /** `service` means the local Pulse Charts service itself did not answer. */
 export class ApiFailure extends Error {
@@ -23,7 +24,7 @@ export const createRequest = (base = ''): Request => async <T>(path: string, sou
     body = await res.json();
   } catch (e) {
     if (signal?.aborted) throw e;
-    throw new ApiFailure('service', 'The Pulse Charts service is not running. Start it again with npm start.', null);
+    throw new ApiFailure('service', 'The Pulse Charts service is not running. Start Pulse Charts again.', null);
   }
   if (!res.ok) {
     const { error, message, status } = body as ApiError;
@@ -80,7 +81,7 @@ export function pooled(request: Request): Request {
       if (group) group.push(waiting);
       else {
         groups.set(source, [waiting]);
-        setTimeout(() => void flush(source), 15);
+        void pause(15).then(() => flush(source));
       }
     });
   };

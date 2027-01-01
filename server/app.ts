@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { isTimeframe, type ApiError } from '../shared/protocol.ts';
 import type { ToolReply } from '../shared/tools.ts';
+import about from '../package.json' with { type: 'json' };
 import { Agents } from './agents.ts';
 import { Bridge, BridgeError, type BarsQuery, type MarketData } from './bridge.ts';
 import { Copier } from './copier.ts';
@@ -152,6 +153,8 @@ export function createApp({ bridge = new Bridge(), demo = new Demo(), copier = n
         else res.writeHead(404).end();
       } else if (req.method !== 'GET') {
         res.writeHead(405).end();
+      } else if (url.pathname === '/api/app') {
+        json(200, { name: 'Pulse Charts', version: about.version });
       } else if (url.pathname === '/api/copier') {
         json(200, copier.status());
       } else if (url.pathname.startsWith('/api/')) {

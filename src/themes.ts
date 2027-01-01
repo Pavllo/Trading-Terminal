@@ -4,6 +4,7 @@ import type { Vela } from '@luxalgo/vela';
 import type { Sky } from '../shared/sky.ts';
 import { app } from './app.ts';
 import { ICONS, button, confirmDialog, el, field, id, pickFile, saveFile, select, svg } from './dom.ts';
+import { colorWindow } from './native.ts';
 import { loadThemes, saveSettings, saveThemes, settings } from './store.ts';
 import { BUILT_IN, canvasOf, applyToPage, checkTheme, mix, toVela, type Theme } from './theme.ts';
 
@@ -22,6 +23,7 @@ const everything = () => [...BUILT_IN, ...own];
 export function firstTheme(): Theme {
   app.theme = everything().find((t) => t.id === settings.theme) ?? BUILT_IN[0]!;
   applyToPage(app.theme);
+  colorWindow(app.theme.ground);
   return app.theme;
 }
 const VOLUME = new Set(['#089981', ...BUILT_IN.map((t) => mix(t.ground, t.up, 0.42)), ...own.map((t) => mix(t.ground, t.up, 0.42))]);
@@ -60,6 +62,7 @@ export function useTheme(theme: Theme): void {
   if (!frame) frame = requestAnimationFrame(() => {
     frame = 0;
     applyToPage(app.theme);
+    colorWindow(app.theme.ground);
     app.ws.setTheme(toVela(app.theme));
     app.ws.cells().forEach((c) => paintCandles(c.chart));
     app.emit('theme', app.theme);

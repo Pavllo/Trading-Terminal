@@ -22,6 +22,8 @@ server.on('error', (e: NodeJS.ErrnoException) => {
 });
 server.listen(port, HOST, () => {
   console.log(`Pulse Charts is running at ${url}`);
+  // The Mac app holds the other end of stdin. When the app is gone, so is its service.
+  if (process.env.PULSE_APP) return void process.stdin.on('close', () => process.exit()).resume();
   console.log('Leave this window open. Press Ctrl+C to stop.');
   open();
 });
