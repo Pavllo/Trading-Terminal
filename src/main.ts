@@ -75,7 +75,7 @@ function start(): void {
     theme: toVela(app.theme),
     persist: key,
     storage,
-    sidebar: { top: ['pulse.watchlist', 'pulse.alerts', '|', 'pulse.order', 'pulse.book', 'pulse.journal', '|', 'pulse.pine', 'pulse.quant', '|', 'panels'], bottom: ['objects', 'dataWindow', '|', 'pulse.themes', 'actions'] },
+    sidebar: { top: ['pulse.watchlist', 'pulse.alerts', '|', 'pulse.order', 'pulse.book', 'pulse.journal', 'pulse.accounts', '|', 'pulse.pine', 'pulse.quant', '|', 'panels'], bottom: ['objects', 'dataWindow', '|', 'pulse.themes', 'actions'] },
     drawings: { clearOnSymbolChange: true },
     sync: { drawings: true },
     formatters: { price: (value, ctx) => (ctx.surface !== 'statusLine' && ctx.surface !== 'drawing' && isStudyValue(value, ctx.mintick) ? readable(value) : ctx.fallback()) },

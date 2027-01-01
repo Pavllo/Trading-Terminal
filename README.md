@@ -1,7 +1,8 @@
 # Pulse Charts
 
 Forex charts on your own computer, fed by the MetaTrader 5 terminal you already use. The charts, the assistant and the
-MT5 bridge are read-only: practice trades never leave Pulse Charts.
+MT5 bridge are read-only: practice trades never leave Pulse Charts. Copying trades between your accounts is a separate
+part that stays off until you switch it on.
 
 **On a Mac** it is an app with a window of its own. Make it once, drag it into Applications, and open it from there:
 
@@ -59,6 +60,7 @@ The bridge adds the pairs you view to Market Watch, because MT5 only streams sym
 - **Practice trading.** Orders, stops and targets that you drag on the chart, size by risk, in a pretend account of
   100,000. It also works in replay. Nothing is ever sent to MetaTrader 5.
 - **Journal.** Practice trades and the past trades of the MT5 account: results, equity curve, notes, CSV.
+- **Accounts.** All your MT5 accounts with their profit targets and loss limits, and a trade copier between them, see below.
 - **Alerts** on a price, a line or an indicator, **watchlist**, **order book** (if your broker sends one),
   **workspaces**, and **themes**, as many of your own as you like.
 - **Quant**, an assistant that sees your charts, draws on them and writes Pine scripts.
@@ -131,49 +133,57 @@ differ only for a few weeks in March and around the end of October. If your brok
 labels are an hour off in summer or winter, set **Broker clock** in the chart details once. A warning
 appears there if the setting contradicts MT5.
 
-## Trade copier (optional)
+## Accounts and trade copier
 
-Two more Expert Advisors copy trades between any two MT5 **hedging** accounts, also with different brokers.
-The copier is separate from the charts; the web page can only show its status.
+**Accounts** (the wallet on the right) shows every MT5 account in one list: equity, today's result and, once you choose the
+program, how far it is from the profit target, the daily loss and the total loss. The limits of the FundingPips programs
+are built in. Press **Add accounts**, select the whole account list on the FundingPips dashboard, copy it and paste it; numbers,
+phases and sizes are read from the text. Passwords are never entered in Pulse Charts.
 
-| File | Attach to | What it does |
-|---|---|---|
-| `PulseLead.mq5` | the account you trade on | Read-only. Reports open positions. Works with the investor password. |
-| `PulseFollower.mq5` | the account that receives copies | **Places trades** once `InpLive` is true. |
+One MT5 holds one signed-in account, so each account needs its own.
 
-Both terminals must be open on this computer, with the service running. Install both files like the bridge
-and allow the same address in both terminals.
+- **On a Mac** press **Sign in with MT5** on an account. Pulse Charts makes a copy of your MT5 for it (a few hundred MB that mostly
+  share their space with the original), without your sign-ins, history or other Expert Advisors, puts `PulseCopier` on its
+  chart and opens it. Type the password there and tick **Save password**. From then on **Open all in MT5** is enough. Each
+  open MT5 uses about 400 MB of memory. If MT5 does not know the server, choose **File > Open an Account** and search for
+  the company once. The copies are in `Program Files/Pulse Accounts` beside your MT5.
+- **On Windows** install MT5 once more for each account, in a folder of its own, or start a copied folder with
+  `terminal64.exe /portable`. Put `mt5/PulseCopier.mq5` into its `MQL5/Experts`, compile it with F7 and drag it onto one
+  chart. The account then appears in the list by itself. Set `PULSE_MT5` to the data folder of a portable copy.
 
-1. Attach `PulseLead` in the Lead terminal, on a different chart than PulseBridge.
-2. Attach `PulseFollower` in the other terminal. Set `InpLeadLogin` to the Lead account number.
-3. Leave `InpLive` off at first. The **Experts** tab then says what it *would* open. Check lots and symbols.
-4. When that looks right, set `InpLive` to true and turn on **Algo Trading**. Try it on a demo account first.
+**Copying is off until you switch it on.** `PulseCopier` is the only part of Pulse Charts that can place orders, and does so only
+when three things are true: a leading account is chosen, this account is on **Live**, and **Algo Trading** is pressed in its
+MT5. The assistant cannot change any of them.
 
-To stop copying, turn off Algo Trading or remove PulseFollower. Open copies stay open with their own stop loss.
+1. Choose the account you trade on under **Copy trades from**.
+2. Set the others to **Test**. The **Experts** tab of their MT5 then says what they *would* open. Check lots and symbols.
+3. Set them to **Live** and press **Algo Trading** in each MT5. Choosing another leading account puts them back on Test.
 
 - **Copied:** new market positions, filled pending orders, stop loss, take profit, partial and full closes.
-- **Not copied:** positions that were already open, trades older than 10 seconds, trades whose price has
-  moved more than 0.05% from the Lead's entry, and pending orders before they fill.
-- **Lots** follow the balance ratio times `InpMultiplier`, rounded down, and never exceed `InpMaxLots` (1.0).
-- **Symbols** match by name, then by currency pair (`EURUSD` to `EURUSD.a`). Set others in `InpSymbolMap`,
-  for example `NDX100=US100.cash;XAUUSD=GOLD`.
-- **If the Lead goes silent, nothing is closed.** A copy closes only when the Lead's trade history confirms it.
+- **Not copied:** positions that were already open, trades older than 10 seconds, trades whose price has moved more than
+  0.05% from the leading entry, and pending orders before they fill. Both accounts must be **hedging** accounts.
+- **Lots** follow the balance, rounded down, and never exceed 1.0. **How much to copy** in the menu of an account changes
+  this, and can stop new copies for the day after a loss you choose.
+- **Symbols** match by name, then by currency pair (`EURUSD` to `EURUSD.a`). Others go into **Copier settings**, for
+  example `NDX100=US100.cash;XAUUSD=GOLD`.
+- **If the leading account goes silent, nothing is closed.** A copy closes only when its trade history confirms it. When you
+  switch copying off, open copies stay open with their stop loss and take profit.
 
-**FundingPips rules, read on 31 December 2026.** Check them again before you go live:
+**Loss limits.** Today's loss is measured from the higher of balance and equity at midnight broker time. The equity at midnight is
+only known if the account was connected then; otherwise the day starts from the balance. The dashboard of your firm always has the last word,
+and nothing here closes a trade to protect a limit.
+
+**FundingPips rules, read on 1 January 2027.** Check them again before you go live:
 [copy trading](https://help.fundingpips.com/hc/en-us/articles/54055041999377-Copy-Trading-Policy),
 [Expert Advisors](https://help.fundingpips.com/hc/en-us/articles/54055053504785),
 [VPN and VPS](https://help.fundingpips.com/hc/en-us/articles/34505029138449).
 
 - Allowed: between your own FundingPips accounts, and from FundingPips out to another account.
-- **Not allowed: copying into a FundingPips account from anywhere else, or between different people.** It
-  ends in account closure. The follower shows one warning in that case, but does not block it.
-- Log in to a FundingPips Lead with the investor password. VPN and VPS connections are not allowed.
-- An EA that trades must be your own, with source code and version history as proof. Ask their support
-  whether this one qualifies. FundingPips also has its own Trade Copier (beta) in the dashboard.
-
-**On a Mac**, the official MT5 app runs one terminal at a time, and MetaQuotes does not support a second. The
-copier therefore needs a second terminal through CrossOver or similar, or a Windows computer. This has not
-been tested.
+- **Not allowed: copying into a FundingPips account from anywhere else, or between different people.** It ends in account
+  closure. Pulse Charts warns in that case, but does not block it.
+- **Not allowed: opposite trades** in the same market on different accounts.
+- An EA that trades must be your own, with source code and version history as proof. Ask their support whether this one
+  qualifies. FundingPips also has its own Trade Copier (beta) in the dashboard.
 
 ## Troubleshooting
 
@@ -198,7 +208,11 @@ URL** and type the same address into the input of PulseBridge.
 press **Try Again**. For anything else, **Help > Show Log** has the messages of the service.
 
 **Port 8424 is taken.** Start with `PULSE_PORT=8500 npm start` (PowerShell: `$env:PULSE_PORT=8500; npm start`),
-then use the new port in the MT5 option and in the address input of the trade copier. PulseBridge needs no change.
+and nothing has to change in MT5.
+
+**An account says "Waiting for sign-in".** Its MT5 is open without a connection. Sign in there, or check that `PulseCopier` is on a
+chart. **"Needs attention"** shows the reason under the account, most often that Algo Trading is off in its MT5. In the
+Dock the extra terminals can appear as "wine".
 
 **A pair says Unavailable or Choose contract.** Your broker does not offer it, or offers several. Your choice is
 remembered and can be changed in the chart details.
@@ -240,6 +254,21 @@ for up to 0.9 s, and answers at once when a chart asks for something.
     id BOOK symbol
     id TICKS symbol from_msc to_msc
     id DEALS from to
+
+### Copier protocol
+
+`PulseCopier` uses the same files, and sends its account once a second and whenever a position changes:
+
+    ACCOUNT version session login server company connected balance equity currency trade hedging broker_time
+            closed_today ea_version copies note                        trade: three digits, terminal program account
+    P id symbol side volume initial price sl tp contract pair age_ms   open position
+    C id                                                               position closed a moment ago
+    OK none | OK lead | WAIT | ERROR text                              service
+    OK follow live sizing multiplier max_lots max_gap max_age lead_login pause symbols
+    LEAD age_ms balance equity, then the P and C lines of the leading account      or NONE
+
+The service only passes on what the leading account reports. Lots, prices and orders are decided in the EA. Settings are in
+`accounts.json` under `~/.pulse-charts`.
 
 The service listens on 127.0.0.1 only and refuses requests that come from other websites.
 

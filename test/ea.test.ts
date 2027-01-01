@@ -9,11 +9,13 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
+import { Accounts } from '../server/accounts.ts';
 import { createApp } from '../server/app.ts';
 import { Bridge } from '../server/bridge.ts';
 import { Mailbox } from '../server/mailbox.ts';
 import { createRequest, type Request } from '../src/api.ts';
-import type { BarsReply, BookReply, CopierStatus, DealsReply, Status, SymbolsReply, TicksReply } from '../shared/protocol.ts';
+import type { Copy, CopySettings } from '../shared/accounts.ts';
+import type { BarsReply, BookReply, DealsReply, Status, SymbolsReply, TicksReply } from '../shared/protocol.ts';
 
 const shim = new URL('./ea-shim/', import.meta.url).pathname;
 const compiler = spawnSync('c++', ['--version']).status === 0;
@@ -103,7 +105,7 @@ describe('Expert Advisor sources', { skip: !compiler && 'no C++ compiler', concu
       await ea.until((x) => x.note === 'waiting for Pulse Charts. Open the app.', 'says that the app is closed');
       for (let round = 0; round < 2; round++) {
         const bridge = new Bridge();
-        box = new Mailbox(bridge, () => [folder]);
+        box = new Mailbox((body, closed) => bridge.poll(body, closed), () => [folder]);
         await ea.until((x) => x.note.startsWith('connected') && bridge.status().bridge === 'connected', `connect ${round}`, 10_000);
         const page = { symbol: 'EURUSD', tf: 'M15', mode: 'last', time: 0, count: 500, opens: true, tick: true } as const;
         assert.equal((await bridge.bars(page)).bars.length, 500);
@@ -184,16 +186,22 @@ describe('Expert Advisor sources', { skip: !compiler && 'no C++ compiler', concu
     } finally { ea.kill(); await s.end(); }
   });
 
-  /** A Lead with 100,000 and a follower with 50,000. */
-  async function pair(lead: Record<string, string | number> = {}, follower: Record<string, string | number> = {}) {
-    const s = await service();
-    const a = new Terminal('PulseLead', s.url, { LOGIN: 111, BALANCE: 100000, ...lead });
-    const b = new Terminal('PulseFollower', s.url, { LOGIN: 222, BALANCE: 50000, InpLeadLogin: 111, InpLive: 1, InpMaxLots: 5, InpMaxAgeSeconds: 3, ...follower });
-    return { s, a, b, end: async () => { a.kill(); b.kill(); await s.end(); } };
+  /** A leading account with 100,000 and one with 50,000 that copies it, each in its own terminal. */
+  async function pair(lead: Record<string, string | number> = {}, follower: Record<string, string | number> = {}, copy: Partial<Copy> = {}, settings: Partial<CopySettings> = {}) {
+    const home = mkdtempSync(join(tmpdir(), 'pulse-copier-')), folders = ['a', 'b'].map((n) => join(home, n, 'PulseCharts'));
+    for (const f of folders) mkdirSync(f, { recursive: true });
+    const accounts = new Accounts({ folder: home }), box = new Mailbox((body, closed) => accounts.report(body, closed), () => folders);
+    accounts.put([{ login: '111' }, { login: '222' }]);
+    accounts.set({ lead: '111', maxAge: 3, ...settings });
+    accounts.put([{ login: '222', copy: { mode: 'live', maxLots: 5, ...copy } }]);
+    const a = new Terminal('PulseCopier', '', { MT5_FILES: join(home, 'a'), LOGIN: 111, BALANCE: 100000, ...lead });
+    const b = new Terminal('PulseCopier', '', { MT5_FILES: join(home, 'b'), LOGIN: 222, BALANCE: 50000, ...follower });
+    const row = (login: string) => accounts.status().accounts.find((x) => x.login === login)!;
+    return { accounts, row, a, b, end: async () => { a.kill(); b.kill(); box.close(); await sleep(20); rmSync(home, { recursive: true, force: true }); } };
   }
 
   test('copies open, stops, partial close and close in proportion', async () => {
-    const { s, a, b, end } = await pair();
+    const { row, a, b, end } = await pair();
     try {
       await b.until((x) => x.note.startsWith('LIVE'), 'live');
       a.send('open 501 BUY EURUSD 1.0 1.0844 1.0800 1.0900');
@@ -210,50 +218,59 @@ describe('Expert Advisor sources', { skip: !compiler && 'no C++ compiler', concu
       assert.equal(st.positions[0]!.symbol, 'XAUUSD');
       await sleep(600);
       assert.equal((await b.state()).orders, 5, 'open, stops, partial, open, close and nothing else');
-      const status = (await (await fetch(`${s.url}/api/copier`)).json()) as CopierStatus;
-      assert.equal(status.lead!.login, '111');
-      assert.deepEqual(status.followers.map((f) => [f.login, f.live, f.copies]), [['222', true, 1]]);
+      const [lead, follower] = [row('111').live!, row('222').live!];
+      assert.deepEqual([lead.balance, lead.positions, lead.copies, lead.hedging, lead.trade], [100000, 1, 0, true, [true, true, true]]);
+      assert.deepEqual([follower.balance, follower.positions, follower.copies, follower.note], [50000, 1, 1, 'LIVE, copying from 111']);
+      assert.equal(row('222').server, 'FundingPips2-SIM');
     } finally { await end(); }
   });
 
-  test('dry run places no orders', async () => {
-    const { a, b, end } = await pair({}, { InpLive: 0 });
+  test('"test" places no orders, "off" does not even look, and a new leading account ends "live"', async () => {
+    const { accounts, row, a, b, end } = await pair({}, {}, { mode: 'test' });
     try {
-      await b.until((x) => x.note.startsWith('dry run'), 'dry run');
+      await b.until((x) => x.note.startsWith('test, watching 111'), 'test');
       a.send('open 501 BUY EURUSD 1.0 1.0844 0 0');
-      await sleep(1200);
-      assert.equal((await b.state()).orders, 0);
-      assert.match(b.log, /DRY RUN, would open 0\.50 lots, BUY EURUSD/);
+      await sleep(900);
+      assert.match(b.log, /TEST, would open 0\.50 lots, BUY EURUSD/);
+      accounts.put([{ login: '222', copy: { mode: 'off' } as Copy }]);
+      await b.until((x) => x.note === 'connected, not copying', 'off');
+      accounts.put([{ login: '222', copy: { mode: 'live' } as Copy }]);
+      await b.until((x) => x.note.startsWith('LIVE'), 'live');
+      await sleep(500);
+      assert.equal((await b.state()).orders, 0, 'a trade that was only tested is not opened later');
+      accounts.set({ lead: '222' });
+      assert.deepEqual([row('111').copy.mode, row('222').copy.mode], ['off', 'off']);
+      await b.until((x) => x.note === 'this account leads', 'leads');
+      assert.equal((await b.state()).orders + (await a.state()).orders, 0);
     } finally { await end(); }
   });
 
-  test('refuses the wrong Lead account and the Lead account itself', async () => {
-    const cases = [
-      [{ InpLeadLogin: 999 }, /reporting account is 111, not 999/],
-      [{ LOGIN: 111 }, /Lead account itself/],
-    ] as const;
-    await Promise.all(cases.map(async ([follower, message]) => {
-      const { a, b, end } = await pair({}, follower);
-      try {
-        await b.until((x) => message.test(x.note), String(message));
-        a.send('open 501 BUY EURUSD 1.0 1.0844 0 0');
-        await sleep(900);
-        assert.equal((await b.state()).orders, 0);
-      } finally { await end(); }
-    }));
+  test('says why a live account cannot trade, and stops at its daily loss', async () => {
+    const { a, b, end } = await pair({}, {}, { dailyStop: 2 });
+    try {
+      b.send('trading 0');
+      await b.until((x) => /Algo Trading is off/.test(x.note), 'algo trading');
+      b.send('trading 1');
+      b.send('equity 48900'); // 2.2% below the start of the day
+      await b.until((x) => /^no new copies: today's loss is 2\.2%, your limit is 2%/.test(x.note), 'daily loss');
+      a.send('open 501 BUY EURUSD 1.0 1.0844 0 0');
+      await sleep(700);
+      assert.equal((await b.state()).orders, 0);
+      b.send('equity 49500');
+      a.send('open 502 BUY EURUSD 1.0 1.0844 0 0');
+      await b.until((x) => x.positions.length >= 1, 'copies again');
+    } finally { await end(); }
   });
 
-  test('works between brokers, finds suffixed symbols, and warns once about FundingPips', async () => {
+  test('copies between brokers and finds suffixed symbols', async () => {
     const other = { SERVER: 'ICMarkets-Live', COMPANY: 'IC Markets' };
-    const cases = [[{ ...other, SUFFIX: '.a' }, {}, true], [{}, { ...other, SUFFIX: '.pro' }, false]] as const;
-    await Promise.all(cases.map(async ([lead, follower, warns]) => {
+    await Promise.all(([[{ ...other, SUFFIX: '.a' }, {}], [{}, { ...other, SUFFIX: '.pro' }]] as const).map(async ([lead, follower]) => {
       const { a, b, end } = await pair(lead, follower);
       try {
         await b.until((x) => x.note.startsWith('LIVE'), 'live');
         a.send(`open 501 SELL EURUSD${'SUFFIX' in lead ? lead.SUFFIX : ''} 1.0 1.0843 0 0`);
         const st = await b.until((x) => x.positions.length === 1, 'copy');
         assert.equal(st.positions[0]!.symbol, 'SUFFIX' in follower ? 'EURUSD.pro' : 'EURUSD');
-        assert.equal(b.log.split('ALERT').length - 1, warns ? 1 : 0);
       } finally { await end(); }
     }));
   });
@@ -312,7 +329,7 @@ describe('Expert Advisor sources', { skip: !compiler && 'no C++ compiler', concu
   });
 
   test('lot limits, smallest lot, and symbol pairs', async () => {
-    const { a, b, end } = await pair({}, { InpMaxLots: 0.8, InpSymbolMap: 'GER40=NOPE; NDX100 = XAUUSD' });
+    const { a, b, end } = await pair({}, {}, { maxLots: 0.8 }, { symbols: 'GER40=NOPE; NDX100 = XAUUSD' });
     try {
       await b.until((x) => x.note.startsWith('LIVE'), 'live');
       a.send('open 501 BUY EURUSD 10 1.0844 0 0');

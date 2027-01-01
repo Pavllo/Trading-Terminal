@@ -38,7 +38,7 @@ export interface LazyOptions {
   swingCap: number;
 }
 export const LAZY_DEFAULTS: LazyOptions = {
-  swingN: 1, zzCount: 13, zzLine: true, zzLabels: true, zzColor: '#fdd835',
+  swingN: 1, zzCount: 13, zzLine: true, zzLabels: true, zzColor: '#5db8ff',
   ladder: LADDER.map((tf) => ({ on: tf !== 'M15' && tf !== 'M30', n: 1 })),
   hideLower: true, maxPer: 3, minDegree: 1, originsOnly: false, snapPct: 0.1, mergePct: 0.3,
   pairColors: true, degreeColors: ['#ffeb3b', '#00bcd4', '#9c6bff'], dottedWhenTested: true, fadeTests: 3, fadeFlips: 6,

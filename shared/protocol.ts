@@ -146,9 +146,3 @@ export interface ApiError {
   message: string;
   status: Status;
 }
-
-/** The optional trade copier. Pulse Charts only displays this; it cannot place or change trades. */
-export interface CopierStatus {
-  lead: { login: string; server: string; connected: boolean } | null;
-  followers: { login: string; live: boolean; copies: number; note: string }[];
-}

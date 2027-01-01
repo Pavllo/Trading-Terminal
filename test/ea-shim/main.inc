@@ -29,6 +29,8 @@ int main() {
       else if (cmd == "stops") { in >> id >> a >> b; for (auto &x : g_positions) if (x.id == id) { x.sl = a; x.tp = b; } }
       else if (cmd == "stored") { int n; in >> sym >> id >> n; g_stored[sym] = {id, n}; }
       else if (cmd == "online") { in >> a; g_account.online = a != 0; }
+      else if (cmd == "equity") { in >> a; g_account.equity = a; }
+      else if (cmd == "trading") { in >> a; g_account.trading = a != 0; }
       else if (cmd == "reject") { int code; in >> code; g_reject.push_back(code); }
       else if (cmd == "state") {
         std::string s = "{\"note\":\"" + g_note.s + "\",\"orders\":" + std::to_string(g_orders) + ",\"positions\":["; char buf[400]; bool first = true;

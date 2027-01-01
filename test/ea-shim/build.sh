@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
-for ea in PulseBridge PulseLead PulseFollower; do
+for ea in PulseBridge PulseCopier; do
   src=../../mt5/$ea.mq5
   {
     echo '#include "../mql5.h"'
@@ -13,7 +13,7 @@ for ea in PulseBridge PulseLead PulseFollower; do
       -e 's/const ([A-Za-z_]+) &([A-Za-z_]+)\[\]/const Array<\1> \&\2/g' \
       -e 's/([A-Za-z_]+) &([A-Za-z_]+)\[\]/Array<\1> \&\2/g' \
       -e 's/([A-Za-z_]+) +([A-Za-z_]+)\[\]/Array<\1> \2/g' "$src" > build/$ea.body
-    echo 'typedef string SETTING_string; typedef double SETTING_double; typedef long SETTING_long; typedef int SETTING_int; typedef bool SETTING_bool; typedef int SETTING_ENUM_SIZING;'
+    echo 'typedef string SETTING_string; typedef double SETTING_double; typedef long SETTING_long; typedef int SETTING_int; typedef bool SETTING_bool;'
     awk '/^(int|void|bool|string|double|long|uint|ENUM_ORDER_TYPE_FILLING) [A-Za-z]+\(.*\)$/ {print $0 ";"}' build/$ea.body
     echo 'extern string g_note;'
     cat build/$ea.body

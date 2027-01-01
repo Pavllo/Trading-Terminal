@@ -19,10 +19,10 @@ export interface Theme {
 }
 const noSky: Sky = { ...SKY, on: false };
 export const BUILT_IN: readonly Theme[] = [
-  { id: 'night', name: 'Night Sky', ground: '#000000', text: '#e8e8ea', accent: '#fdd835', grid: '#16171b', gridOn: false, up: '#ffffff', down: '#5d606b', upWick: '#ffffff', downWick: '#5d606b', sky: SKY },
-  { id: 'mono', name: 'Black and White', ground: '#000000', text: '#e8e8ea', accent: '#fdd835', grid: '#16171b', gridOn: false, up: '#ffffff', down: '#5d606b', upWick: '#ffffff', downWick: '#5d606b', sky: noSky },
+  { id: 'night', name: 'Night Sky', ground: '#000000', text: '#e8e8ea', accent: '#5db8ff', grid: '#16171b', gridOn: false, up: '#ffffff', down: '#5d606b', upWick: '#ffffff', downWick: '#5d606b', sky: SKY },
+  { id: 'mono', name: 'Black and White', ground: '#000000', text: '#e8e8ea', accent: '#5db8ff', grid: '#16171b', gridOn: false, up: '#ffffff', down: '#5d606b', upWick: '#ffffff', downWick: '#5d606b', sky: noSky },
   { id: 'teal', name: 'Teal and Silver', ground: '#000000', text: '#e4e6e6', accent: '#6fc0d1', grid: '#14191b', gridOn: false, up: '#3b8595', down: '#a5a5a5', upWick: '#3b8595', downWick: '#a5a5a5', sky: noSky },
-  { id: 'pulse', name: 'Pulse', ground: '#11161a', text: '#ece7da', accent: '#f0b64c', grid: '#1b2227', gridOn: true, up: '#4db6a0', down: '#e2705f', upWick: '#4db6a0', downWick: '#e2705f', sky: noSky },
+  { id: 'pulse', name: 'Pulse', ground: '#070b11', text: '#e8f1fa', accent: '#5db8ff', grid: '#121b26', gridOn: true, up: '#4db6a0', down: '#e2705f', upWick: '#4db6a0', downWick: '#e2705f', sky: noSky },
   { id: 'day', name: 'Daylight', ground: '#ffffff', text: '#1c2026', accent: '#1f63d6', grid: '#eef0f3', gridOn: true, up: '#16937a', down: '#d2414c', upWick: '#16937a', downWick: '#d2414c', sky: noSky },
 ];
 
@@ -56,7 +56,7 @@ export const canvasOf = (t: Theme) => ({ background: t.ground, text: mix(t.groun
 export function toVela(t: Theme) {
   const accent = legible(t.accent, t.ground);
   return createTheme({
-    base: isLight(t.ground) ? 'light' : 'dark', accent, radius: 'sm', font: FONT,
+    base: isLight(t.ground) ? 'light' : 'dark', accent, radius: 'md', font: FONT,
     colors: {
       ...canvasOf(t), up: t.up, down: t.down, accent,
     },
@@ -69,7 +69,7 @@ export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 export function applyToPage(t: Theme): void {
   const root = document.documentElement.style, accent = legible(t.accent, t.ground);
   for (const [name, value] of Object.entries({
-    ground: t.ground, text: t.text, accent, ink: isLight(accent) ? '#0b0d0f' : '#ffffff',
+    ground: t.ground, text: t.text, accent, ink: isLight(accent) ? '#04121f' : '#ffffff',
     up: legible(t.up, t.ground), down: legible(t.down, t.ground, 3), good: legible('#4db6a0', t.ground), bad: legible('#e2705f', t.ground),
     warn: legible('#d9a441', t.ground, 4.5), 'code-string': legible('#8fbf7f', t.ground, 4.5), 'code-number': legible('#d99a6c', t.ground, 4.5), 'code-keyword': legible('#b68cd9', t.ground, 4.5), 'code-name': legible('#6fa8dc', t.ground, 4.5),
   })) root.setProperty(`--${name}`, value);

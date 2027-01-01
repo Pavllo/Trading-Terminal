@@ -1,8 +1,9 @@
 // The line under the charts: is MT5 connected, how old is the last quote, and which contract is shown.
 // The two are separate, because a connected terminal can still have a closed market.
 import { registerWidgetAttachment } from '@luxalgo/vela/plugin';
-import type { CopierStatus, SymbolInfo } from '../shared/protocol.ts';
+import type { SymbolInfo } from '../shared/protocol.ts';
 import { formatOffset, ruleOffset, type BrokerSetting } from '../shared/time.ts';
+import { copierText, showAccounts } from './accounts.ts';
 import { app } from './app.ts';
 import { button, el, field, fixed, openDialog, select } from './dom.ts';
 import { saveSettings, settings } from './store.ts';
@@ -32,7 +33,7 @@ registerWidgetAttachment({
   mount(ctx) {
     const bridge = el('span', { role: 'status' }), dot = el('i', { class: 'dot' }), quote = el('span', { class: 'num' }), prices = el('span', { class: 'num prices' });
     const details = button('', () => showDetails(), 'link', { title: 'Chart details' });
-    const copier = el('span', { hidden: true });
+    const copier = button('', showAccounts, 'link', { hidden: true });
     const bar = el('div', { class: 'p-status' }, el('span', { class: 'bridge' }, dot, bridge), quote, prices, el('span', { class: 'gap' }), copier, details,
       app.market.source === 'demo' ? button('Connect MT5', () => { sessionStorage.removeItem('pulse.demo'); location.reload(); }, 'link') : null);
     const undock = ctx.dockStrip(bar, { position: 'below-bottombar' });
@@ -56,19 +57,13 @@ registerWidgetAttachment({
       const spread = (tick.ask - tick.bid) / (tick.digits % 2 ? 10 : 1) * 10 ** tick.digits;
       prices.textContent = `Bid ${fixed(tick.bid, tick.digits)}   Ask ${fixed(tick.ask, tick.digits)}   Spread ${fixed(spread, tick.digits % 2 ? 1 : 0)}`;
     };
-    const readCopier = async () => {
-      try {
-        const c = (await (await fetch('/api/copier')).json()) as CopierStatus;
-        copier.hidden = !c.lead && !c.followers.length;
-        copier.textContent = `Copier: ${c.followers.filter((f) => f.live).length} live of ${c.followers.length}`;
-        copier.title = [c.lead ? `Lead ${c.lead.login}${c.lead.connected ? '' : ' (offline)'}` : 'No lead account', ...c.followers.map((f) => `${f.login}: ${f.copies} copies${f.live ? '' : ', test mode'}${f.note ? `, ${f.note}` : ''}`)].join('\n');
-      } catch { copier.hidden = true; }
-    };
-    if (app.market.source === 'live') void readCopier();
-    const timers = [setInterval(draw, 1000), app.market.source === 'live' ? setInterval(readCopier, 5000) : 0];
+    const showCopier = () => { const c = copierText(); copier.hidden = !c.text; copier.textContent = c.text; copier.title = c.about; };
+    const offCopier = app.on('accounts', showCopier);
+    showCopier();
+    const timer = setInterval(draw, 1000);
     const offMarket = app.on('market', draw);
     draw();
-    return () => { stop(); offMarket(); timers.forEach(clearInterval); undock(); };
+    return () => { stop(); offMarket(); offCopier(); clearInterval(timer); undock(); };
   },
 });
 
