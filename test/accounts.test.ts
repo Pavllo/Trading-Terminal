@@ -99,6 +99,7 @@ test('makes a second MT5 without sign-ins, history or other programs', async () 
     await assert.rejects(t.open('../x', ''), /Unknown account/);
     assert.deepEqual(['Config/servers.dat', 'MQL5/Experts/PulseCopier.mq5', 'Config/accounts.dat', 'Bases', 'MQL5/Experts/Mine.ex5'].map((f) => existsSync(join(folder, f))), [true, true, false, false, false]);
     assert.equal(readFileSync(join(folder, 'pulse.ini'), 'utf8'), '[Common]\r\nLogin=10000646\r\nServer=FundingPips2-SIM\r\n');
+    assert.equal(t.state('10000645'), 'none');
     const chart = readFileSync(join(folder, 'MQL5/Profiles/Charts/Default/chart01.chr'));
     assert.deepEqual([...chart.subarray(0, 2)], [0xff, 0xfe]);
     assert.match(chart.toString('utf16le'), /path=Experts\\PulseCopier\.ex5\r\n/);

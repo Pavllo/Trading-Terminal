@@ -2,17 +2,20 @@
 // Pulse Charts makes a copy of it for every account, with PulseCopier on its only chart. Signing in is left to the user,
 // in MT5's own window: this file never sees a password, and does not copy the sign-ins saved in the first terminal.
 import { execFile, spawn } from 'node:child_process';
-import { constants, existsSync, readFileSync, statSync } from 'node:fs';
-import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import type { Terminal } from '../shared/accounts.ts';
 import { AccountError } from './accounts.ts';
 import { macPrograms, OWN } from './mailbox.ts';
 
 const APP = '/Applications/MetaTrader 5.app/Contents/SharedSupport/wine/bin/wine';
 const SOURCE = 'PulseCopier.mq5';
+/** MT5 makes this file at the first sign-in. Only its presence is looked at. */
+const SIGNED_IN = 'Config/accounts.dat';
 /** What stays behind: history, logs, reports, other programs, charts, and everything in Config except the list of servers. */
 const SKIP = /^(bases|tester|logs|temp|llm-agent|config(?!$|\/servers\.dat$)|mql5\/(logs|files|profiles|experts|scripts|services|indicators|shared projects))(\/|$)/i;
 const PROGRAM = /\.(exe|dll|ico)$/i;
@@ -83,6 +86,14 @@ fixed_height=-1
 </chart>
 `;
 
+/** On a Mac disk `cp -c` shares the blocks with the original, so a copy takes almost no space. Node's own copy does not do that there. */
+async function copy(from: string, to: string, path = ''): Promise<void> {
+  await mkdir(join(to, path), { recursive: true });
+  const all = (await readdir(join(from, path), { withFileTypes: true })).filter((e) => belongs(join(path, e.name), e.isDirectory())), files = all.filter((e) => e.isFile()).map((e) => join(from, path, e.name));
+  if (files.length) await promisify(execFile)('/bin/cp', [...(process.platform === 'darwin' ? ['-c'] : []), ...files, join(to, path)]);
+  for (const e of all) if (e.isDirectory()) await copy(from, to, join(path, e.name));
+}
+
 const output = (command: string, args: string[], options: object): Promise<string> => new Promise((resolve) => { execFile(command, args, { timeout: 90_000, maxBuffer: 4e6, ...options }, (_error, out) => resolve(String(out))); });
 
 export class Terminals {
@@ -102,7 +113,7 @@ export class Terminals {
   state = (login: string): Terminal => {
     if (!this.supported) return 'none';
     void this.look();
-    return this.running.has(login) ? 'running' : existsSync(join(this.folder(login), 'terminal64.exe')) ? 'ready' : 'none';
+    return this.running.has(login) ? 'running' : existsSync(join(this.folder(login), SIGNED_IN)) ? 'ready' : 'none';
   };
   /** Every terminal is started with its account number, which also tells them apart here. */
   private async look(): Promise<void> {
@@ -126,7 +137,7 @@ export class Terminals {
       if (!existsSync(join(folder, 'terminal64.exe'))) await this.make(login, folder);
       await this.install(folder);
       // Before the first sign-in MT5 gets the number and the server, so that only the password is missing.
-      const first = !existsSync(join(folder, 'Config/accounts.dat')), start = first && server && !/[\r\n]/.test(server);
+      const first = !existsSync(join(folder, SIGNED_IN)), start = first && server && !/[\r\n]/.test(server);
       if (start) await writeFile(join(folder, 'pulse.ini'), `[Common]\r\nLogin=${login}\r\nServer=${server}\r\n`);
       const child = spawn(this.wine, ['terminal64.exe', '/portable', `/login:${login}`, ...(start ? ['/config:pulse.ini'] : [])], { cwd: folder, env: this.env(), stdio: 'ignore', detached: true });
       await new Promise<void>((resolve, reject) => { child.on('spawn', resolve); child.on('error', reject); });
@@ -143,8 +154,7 @@ export class Terminals {
     const from = join(this.programs, 'MetaTrader 5'), fresh = `${folder}.new`;
     await rm(fresh, { recursive: true, force: true });
     await mkdir(dirname(folder), { recursive: true });
-    // On a Mac disk the copy shares its blocks with the original, so it takes almost no space.
-    await cp(from, fresh, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (path) => belongs(relative(from, path), statSync(path).isDirectory()) });
+    await copy(from, fresh);
     const charts = join(fresh, 'MQL5/Profiles/Charts/Default');
     await mkdir(charts, { recursive: true });
     await writeFile(join(charts, 'chart01.chr'), utf16(chartFile(login)));
