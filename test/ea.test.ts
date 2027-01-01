@@ -124,6 +124,42 @@ describe('Expert Advisor sources', { skip: !compiler && 'no C++ compiler', concu
     } finally { box?.close(); ea.kill(); rmSync(files, { recursive: true, force: true }); }
   });
 
+  test('signed out, PulseBridge reads what is stored and never waits for the broker', async () => {
+    const s = await service();
+    const ea = new Terminal('PulseBridge', s.url);
+    try {
+      await ea.until((x) => x.note.startsWith('connected'), 'connect');
+      const page = { symbol: 'EURUSD', tf: 'M15', count: 500, opens: 1 };
+      const before = await s.request<BarsReply>('bars', 'live', page), newest = before.bars.at(-1)![0];
+      ea.send('online 0');
+      ea.send('stored EURUSD 259200 700'); // the last 700 candles until three days ago
+      await ea.state();
+      const at = performance.now();
+      const last = await s.request<BarsReply>('bars', 'live', page), end = last.bars.at(-1)![0], start = last.bars[0]![0];
+      assert.equal(last.status.broker!.connected, false);
+      assert.equal(last.bars.length, 500);
+      assert.ok(end <= newest - 259_200);
+      assert.deepEqual((await s.request<BarsReply>('bars', 'live', { ...page, since: end })).bars.map((b) => b[0]), [end]);
+      assert.equal((await s.request<BarsReply>('bars', 'live', { ...page, since: end - 9 * 900 })).bars.length, 10);
+      assert.equal((await s.request<BarsReply>('bars', 'live', { ...page, since: newest })).bars.length, 0); // newer than anything stored
+      assert.equal((await s.request<BarsReply>('bars', 'live', { ...page, before: newest })).bars.at(-1)![0], end);
+      const older = await s.request<BarsReply>('bars', 'live', { ...page, before: start - 1 });
+      assert.deepEqual([older.bars.length, older.synced], [200, false]);
+      await assert.rejects(s.request('bars', 'live', { ...page, before: older.bars[0]![0] - 1 }), /not signed in/);
+      await assert.rejects(s.request('bars', 'live', { ...page, symbol: 'USDJPY' }), /not signed in/);
+      await assert.rejects(s.request('ticks', 'live', { symbol: 'EURUSD', from: 1, until: 2 }), /not signed in/);
+      assert.ok(performance.now() - at < 2000, 'nothing waited');
+
+      // Signed in again: the gap comes with the next update, however long it is.
+      ea.send('stored EURUSD 0 1200'); ea.send('online 1');
+      await ea.state();
+      const gap = (await s.request<BarsReply>('bars', 'live', { ...page, since: end })).bars;
+      assert.equal(gap[0]![0], end);
+      assert.ok(gap.length >= 289 && gap.length <= 290);
+      assert.ok(gap.every((b, i) => !i || b[0] - gap[i - 1]![0] === 900));
+    } finally { ea.kill(); await s.end(); }
+  });
+
   test('PulseBridge sends depth, ticks and past deals', async () => {
     const s = await service();
     const ea = new Terminal('PulseBridge', s.url);

@@ -9,14 +9,14 @@
 //| MQL5/Files/PulseCharts. It contains no trading calls.            |
 //+------------------------------------------------------------------+
 #property copyright "Pulse Charts"
-#property version   "1.30"
+#property version   "1.31"
 #property description "Read-only market data bridge for Pulse Charts."
 #property description "Nothing has to be filled in or allowed."
 
 input string InpAddress = ""; // Leave empty. Only if files do not work: http://127.0.0.1:8424
 
 #define PROTOCOL        "1"
-#define EA_VERSION      "1.30"
+#define EA_VERSION      "1.31"
 #define FOLDER          "PulseCharts\\"
 #define TIMER_MS        25
 #define FILE_TIMEOUT_MS 3000
@@ -25,6 +25,7 @@ input string InpAddress = ""; // Leave empty. Only if files do not work: http://
 #define RETRY_MS        1000
 #define MAX_BARS        5000
 #define MAX_TICKS       10000
+#define OFFLINE         -2    // signed out, and the candles are not on this computer
 #define BOOK_IDLE_MS    30000 // stop listening to an order book nobody looks at
 
 string g_session;       // stays the same while the EA is on this chart
@@ -227,19 +228,15 @@ void SendBars(string &f[])
    int      count = (int)MathMin(StringToInteger(f[6]), MAX_BARS);
 
    MqlRates rates[];
-   int copied;
    ResetLastError();
-   if(f[4] == "before")
-      copied = CopyRates(symbol, tf, time, count, rates);
-   else if(f[4] == "since")
-     {
-      datetime until = (datetime)((long)TimeTradeServer() + 86400);
-      copied = CopyRates(symbol, tf, time, until, rates);
-     }
-   else
-      copied = CopyRates(symbol, tf, 0, count, rates);
+   int  copied = ReadBars(symbol, tf, f[4], time, count, rates);
    int  error  = GetLastError();
-   bool synced = (bool)SeriesInfoInteger(symbol, tf, SERIES_SYNCHRONIZED);
+   bool synced = (bool)SeriesInfoInteger(symbol, tf, SERIES_SYNCHRONIZED) && TerminalInfoInteger(TERMINAL_CONNECTED);
+   if(copied == OFFLINE)
+     {
+      Fail(id, "OFFLINE", "");
+      return;
+     }
    // Paging past the oldest candle is a normal end of history. No candles at all is a failure.
    if(copied <= 0 && f[4] != "before")
      {
@@ -249,18 +246,58 @@ void SendBars(string &f[])
 
    int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
    string rows = "BEGIN\t" + id + "\nI\t" + IntegerToString(digits) + "\t" + (synced ? "1" : "0") + "\n";
-   for(int i = (int)MathMax(0, copied - MAX_BARS); i < copied; i++)
+   for(int i = 0; i < copied; i++)
+     {
+      if(f[4] == "since" && rates[i].time < time)
+         continue;
       rows += "B\t" + IntegerToString((long)rates[i].time)
              + "\t" + DoubleToString(rates[i].open, digits)
              + "\t" + DoubleToString(rates[i].high, digits)
              + "\t" + DoubleToString(rates[i].low, digits)
              + "\t" + DoubleToString(rates[i].close, digits)
              + "\t" + IntegerToString(rates[i].tick_volume) + "\n";
+     }
    if(f[7] == "1")
       rows += TickRow(symbol);
    if(f[8] == "1")
       rows += OpenRow(symbol, PERIOD_W1, "W1", digits) + OpenRow(symbol, PERIOD_MN1, "MN1", digits);
    g_outbox += rows + "END\t" + id + "\n";
+  }
+
+// MT5 waits up to 45 seconds for candles that are not here yet, and the EA answers nothing else meanwhile. That is
+// fine while they download, but signed out they never come, so then only what is on this computer is asked for.
+int ReadBars(const string symbol, const ENUM_TIMEFRAMES tf, const string mode, datetime time, int count, MqlRates &rates[])
+  {
+   bool online = (bool)TerminalInfoInteger(TERMINAL_CONNECTED);
+   if(!online && SeriesInfoInteger(symbol, PERIOD_M1, SERIES_TERMINAL_FIRSTDATE) == 0)
+      return(OFFLINE);
+
+   if(mode == "since")
+     {
+      // Counted back from the newest candle. A range of dates that ends after it would make MT5 wait.
+      count = 2;
+      int copied = CopyRates(symbol, tf, 0, count, rates);
+      while(copied == count && rates[0].time > time && count < MAX_BARS)
+        {
+         long missing = ((long)rates[copied - 1].time - (long)time) / PeriodSeconds(tf) + 2;
+         count  = (int)MathMin(MathMax(missing, count * 2), MAX_BARS);
+         copied = CopyRates(symbol, tf, 0, count, rates);
+        }
+      return(copied);
+     }
+   if(online)
+      return(mode == "before" ? CopyRates(symbol, tf, time, count, rates) : CopyRates(symbol, tf, 0, count, rates));
+
+   if(CopyRates(symbol, tf, 0, 1, rates) != 1) // also makes MT5 build this timeframe from the stored minutes
+      return(OFFLINE);
+   if(mode != "before")
+      return(CopyRates(symbol, tf, 0, (int)MathMin(count, Bars(symbol, tf)), rates));
+   datetime first = (datetime)SeriesInfoInteger(symbol, tf, SERIES_FIRSTDATE);
+   if(time > rates[0].time)
+      time = rates[0].time;
+   if(first == 0 || time < first)
+      return(OFFLINE);
+   return(CopyRates(symbol, tf, time, (int)MathMin(count, Bars(symbol, tf, first, time)), rates));
   }
 
 // The open of the broker's current weekly or monthly candle, whatever the chart timeframe is.
@@ -381,6 +418,11 @@ void SendTicks(const string id, const string symbol, const long from, const long
    if(!SymbolSelect(symbol, true))
      {
       Fail(id, "SYMBOL", symbol);
+      return;
+     }
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))
+     {
+      Fail(id, "OFFLINE", "ticks"); // MT5 would wait for them, see ReadBars
       return;
      }
    MqlTick ticks[];

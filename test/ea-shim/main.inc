@@ -27,6 +27,7 @@ int main() {
       else if (cmd == "own") { long lead; in >> id >> lead >> side >> sym >> a; long magic = 8424000000000000000 + lead; g_positions.push_back({id, sym, side == "SELL", a, 1, 0, 0, g_now, magic}); g_deals.push_back({id, DEAL_ENTRY_IN, a, magic}); }
       else if (cmd == "vanish") { g_positions.clear(); }
       else if (cmd == "stops") { in >> id >> a >> b; for (auto &x : g_positions) if (x.id == id) { x.sl = a; x.tp = b; } }
+      else if (cmd == "stored") { int n; in >> sym >> id >> n; g_stored[sym] = {id, n}; }
       else if (cmd == "online") { in >> a; g_account.online = a != 0; }
       else if (cmd == "reject") { int code; in >> code; g_reject.push_back(code); }
       else if (cmd == "state") {

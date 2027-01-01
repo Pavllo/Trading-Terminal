@@ -303,6 +303,7 @@ function parseTick(r: string[]): Tick {
 }
 
 function describeFailure(code: string, detail: string): string {
+  if (code === 'OFFLINE') return `MT5 is not signed in to your broker, and ${detail === 'ticks' ? 'ticks need that' : 'these candles are not on this computer'}.`;
   if (code === '4401' || code === '4403') return 'MT5 has no history for this chart yet. It is probably still downloading.';
   if (code === 'SYMBOL') return `Your broker does not provide ${detail}.`;
   if (detail === 'ticks') return `MT5 has no ticks for this time (error ${code}).`;

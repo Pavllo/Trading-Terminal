@@ -118,7 +118,7 @@ enum ENUM_TIMEFRAMES { PERIOD_M1 = 1, PERIOD_M2 = 2, PERIOD_M3 = 3, PERIOD_M4 = 
 inline string EnumToString(ENUM_TIMEFRAMES tf) { int m = tf; std::string s = m >= 43200 ? "MN1" : m >= 10080 ? "W1" : m >= 1440 ? "D1" : m >= 60 ? "H" + std::to_string(m / 60) : "M" + std::to_string(m); return "PERIOD_" + s; }
 struct MqlRates { datetime time; double open, high, low, close; long tick_volume; int spread; long real_volume; };
 struct MqlTick { datetime time; double bid, ask, last; ulong volume; long time_msc; uint flags; double volume_real; };
-enum { SERIES_SYNCHRONIZED = 1, SYMBOL_CALC_MODE_FOREX = 0, SYMBOL_CALC_MODE_FOREX_NO_LEVERAGE = 5, SYMBOL_TRADE_MODE_FULL = 4 };
+enum { SERIES_SYNCHRONIZED = 1, SERIES_FIRSTDATE, SERIES_TERMINAL_FIRSTDATE }; enum { SYMBOL_CALC_MODE_FOREX = 0, SYMBOL_CALC_MODE_FOREX_NO_LEVERAGE = 5, SYMBOL_TRADE_MODE_FULL = 4 };
 enum SI { SYMBOL_DIGITS = 1, SYMBOL_CUSTOM, SYMBOL_TRADE_CALC_MODE, SYMBOL_TRADE_MODE, SYMBOL_FILLING_MODE, SYMBOL_TRADE_STOPS_LEVEL };
 enum SS { SYMBOL_CURRENCY_BASE = 1, SYMBOL_CURRENCY_PROFIT, SYMBOL_DESCRIPTION, SYMBOL_PATH };
 enum SD { SYMBOL_POINT = 1, SYMBOL_VOLUME_MIN, SYMBOL_VOLUME_MAX, SYMBOL_VOLUME_STEP, SYMBOL_TRADE_CONTRACT_SIZE };
@@ -130,17 +130,25 @@ inline datetime TimeTradeServer() { return g_now; }
 inline datetime TimeCurrent() { return g_now; }
 
 struct Bar { long t; double o, h, l, c; long v; };
-inline std::vector<Bar> bars_of(const string &symbol, ENUM_TIMEFRAMES tf) { // 1,200 synthetic bars
-  std::vector<Bar> out; long step = (long)tf * 60, last = g_now / step * step; const Sym &s = g_symbols[symbol.s];
+// What this terminal has of a symbol: how many bars, and how long ago they end. Empty map: everything, 1,200 synthetic bars.
+struct Stored { long behind; int bars; };
+inline std::map<std::string, Stored> g_stored;
+inline std::vector<Bar> bars_of(const string &symbol, ENUM_TIMEFRAMES tf) {
+  Stored have{0, 1200}; if (!g_stored.empty()) { auto i = g_stored.find(symbol.s); have = i == g_stored.end() ? Stored{0, 0} : i->second; }
+  std::vector<Bar> out; long step = (long)tf * 60, now = g_now - have.behind, last = now / step * step; const Sym &s = g_symbols[symbol.s];
   auto price = [&](long t) { return s.bid * (1 + 0.001 * std::sin(t / 7200.0)); };
-  for (int i = 1199; i >= 0; i--) { long t = last - i * step; double o = price(t), c = price(std::min(t + step, g_now)); out.push_back({t, o, std::max(o, c) * 1.0001, std::min(o, c) * 0.9999, c, 100 + i % 7}); }
+  for (int i = have.bars - 1; i >= 0; i--) { long t = last - i * step; double o = price(t), c = price(std::min(t + step, now)); out.push_back({t, o, std::max(o, c) * 1.0001, std::min(o, c) * 0.9999, c, 100 + i % 7}); }
   return out;
 }
+inline bool signed_in();
+inline void await_broker(bool missing) { if (missing && !signed_in()) std::this_thread::sleep_for(std::chrono::seconds(4)); } // 45 s in MT5
+inline int PeriodSeconds(ENUM_TIMEFRAMES tf) { return (int)tf * 60; }
 inline int fill(const std::vector<Bar> &b, Array<MqlRates> &r) { r.v.clear(); for (auto &x : b) r.v.push_back({datetime(x.t), x.o, x.h, x.l, x.c, x.v, 10, 0}); return (int)b.size(); }
-inline int CopyRates(const string &s, ENUM_TIMEFRAMES tf, int start, int count, Array<MqlRates> &r) { auto b = bars_of(s, tf); b.resize(b.size() - start); if ((int)b.size() > count) b.erase(b.begin(), b.end() - count); return fill(b, r); }
-inline int CopyRates(const string &s, ENUM_TIMEFRAMES tf, datetime from, int count, Array<MqlRates> &r) { std::vector<Bar> b; for (auto &x : bars_of(s, tf)) if (x.t <= from.v) b.push_back(x); if ((int)b.size() > count) b.erase(b.begin(), b.end() - count); if (b.empty()) { g_error = 4401; return -1; } return fill(b, r); }
-inline int CopyRates(const string &s, ENUM_TIMEFRAMES tf, datetime from, datetime to, Array<MqlRates> &r) { std::vector<Bar> b; for (auto &x : bars_of(s, tf)) if (x.t >= from.v && x.t <= to.v) b.push_back(x); return fill(b, r); }
-inline long SeriesInfoInteger(const string &, ENUM_TIMEFRAMES, int) { return 1; }
+inline int CopyRates(const string &s, ENUM_TIMEFRAMES tf, int start, int count, Array<MqlRates> &r) { auto b = bars_of(s, tf); await_broker((int)b.size() < start + count); if ((int)b.size() <= start) { g_error = 4401; return -1; } b.resize(b.size() - start); if ((int)b.size() > count) b.erase(b.begin(), b.end() - count); return fill(b, r); }
+inline int CopyRates(const string &s, ENUM_TIMEFRAMES tf, datetime from, int count, Array<MqlRates> &r) { std::vector<Bar> b, all = bars_of(s, tf); for (auto &x : all) if (x.t <= from.v) b.push_back(x); await_broker((int)b.size() < count || from.v > all.back().t); if ((int)b.size() > count) b.erase(b.begin(), b.end() - count); if (b.empty()) { g_error = 4401; return -1; } return fill(b, r); }
+inline int Bars(const string &s, ENUM_TIMEFRAMES tf) { return (int)bars_of(s, tf).size(); }
+inline int Bars(const string &s, ENUM_TIMEFRAMES tf, datetime from, datetime to) { int n = 0; for (auto &x : bars_of(s, tf)) n += x.t >= from.v && x.t <= to.v; return n; }
+inline long SeriesInfoInteger(const string &s, ENUM_TIMEFRAMES tf, int p) { if (p == SERIES_SYNCHRONIZED) return 1; auto b = bars_of(s, tf); return b.empty() ? 0 : b.front().t; }
 inline bool SymbolSelect(const string &s, bool) { auto i = g_symbols.find(s.s); if (i == g_symbols.end()) { g_error = 4301; return false; } i->second.selected = true; return true; }
 inline int SymbolsTotal(bool) { return (int)g_order.size(); }
 inline string SymbolName(int i, bool) { return g_order[i]; }
@@ -178,6 +186,7 @@ inline Account g_account;
 inline long AccountInfoInteger(int p) { return p == ACCOUNT_LOGIN ? g_account.login : p == ACCOUNT_MARGIN_MODE ? 2 : g_account.trading; }
 inline string AccountInfoString(int p) { return p == ACCOUNT_SERVER ? g_account.server : p == ACCOUNT_CURRENCY ? "USD" : g_account.company; }
 inline double AccountInfoDouble(int p) { return p == ACCOUNT_BALANCE ? g_account.balance : g_account.equity; }
+inline bool signed_in() { return g_account.online; }
 inline long TerminalInfoInteger(int p) { return p == TERMINAL_CONNECTED ? g_account.online : p == TERMINAL_TRADE_ALLOWED ? g_account.trading : 5500; }
 inline long MQLInfoInteger(int) { return g_account.trading; }
 inline long ChartID() { return 1234567 + getpid(); }

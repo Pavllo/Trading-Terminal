@@ -19,7 +19,7 @@ export function bridgeText(): { text: string; state: 'good' | 'wait' | 'bad' } {
   if (s.bridge === 'waiting') return { text: 'Waiting for MT5', state: 'wait' };
   if (s.bridge === 'lost') return { text: 'MT5 bridge lost, trying again', state: 'bad' };
   if (s.bridge === 'busy') return { text: 'MT5 is loading history', state: 'wait' };
-  if (s.broker && !s.broker.connected) return { text: 'MT5 open, broker offline', state: 'bad' };
+  if (s.broker && !s.broker.connected) return { text: 'MT5 is not signed in to your broker', state: 'bad' };
   return { text: `MT5 connected · ${s.broker?.server ?? ''}`, state: 'good' };
 }
 function ago(ms: number): string {
