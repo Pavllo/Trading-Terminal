@@ -182,6 +182,10 @@ If it does not within a minute: check that the MT5 status bar shows a connection
 symbol and timeframe once in MT5, and see that candles appear there. Then look at the **Experts** tab for lines
 starting with "Pulse Bridge". Also check **Tools > Options > Charts > Max bars in chart**, which limits history.
 
+**"MT5 is not signed in to your broker".** Sign in with **File > Login to Trade Account** in MT5. Until then Pulse Charts
+shows the candles MT5 has stored. In the first two minutes after MT5 opens signed out, charts can take long to appear,
+because MT5 first waits for the broker.
+
 **"waiting for Pulse Charts" on the MT5 chart.** Open the Mac app, or run `npm start`. If it is open, MT5 keeps its data
 in an unusual place: start with `PULSE_MT5` set to the folder that **File > Open Data Folder** shows, or use the web address
 instead. For that, allow `http://127.0.0.1:8424` in **Tools > Options > Expert Advisors > Allow WebRequest for listed
@@ -203,7 +207,8 @@ remembered and can be changed in the chart details.
 
 `npm test` runs the unit and protocol tests, and needs Node 22.18 or newer. With a C++ compiler present it also
 compiles the `.mq5` sources against a small stand-in for MQL5 and runs them. `npm run fixture` plays the part of MT5
-with made-up prices while the service runs. `npm run dev` serves the frontend with hot reload.
+with made-up prices while the service runs. `node mt5/measure.mjs`
+shows how fast candles come from your own MT5. `npm run dev` serves the frontend with hot reload.
 
 The Mac app is `mac/main.swift`: a WebKit window that starts the service and stops it on quit. It carries a copy of the
 Node it was made with. `node mac/build.mjs --check` makes a separate test copy that runs the steps in `mac/check.js`
