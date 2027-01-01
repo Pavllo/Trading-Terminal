@@ -6,13 +6,14 @@ window.bad = []; addEventListener('error', (e) => bad.push(e.message)); addEvent
 const mac = window.webkit?.messageHandlers?.pulse, hello = mac ? await mac.postMessage({ kind: 'hello' }) : null;
 return JSON.stringify({ version: (await (await fetch('/api/app')).json()).version, hello, secure: isSecureContext, clipboard: !!navigator.clipboard, speech: 'webkitSpeechRecognition' in window, fullscreen: document.fullscreenEnabled, size: [innerWidth, innerHeight, devicePixelRatio], candles: pulse.cell.chart.orchestrator.bars.length });
 //// draw 1
-pulse.cell.chart.drawings.add?.({ type: 'horizontal-line', points: [{ time: Date.now(), price: 1.086 }] });
-return JSON.stringify(Object.keys(localStorage));
+const at = pulse.cell.chart.orchestrator.bars.at(-1);
+const made = pulse.cell.chart.drawings.add('hline', { paneId: 'price', anchors: [{ time: at.time, price: at.close - 0.0005 }] });
+return `${made?.id}, kept before: ${Object.keys(localStorage).join()}`;
 //// footprint 2.5
-pulse.cell.setPriceStyle('footprint'); pulse.cell.chart.setVisibleRange?.({ bars: 12 });
+pulse.cell.setPriceStyle('footprint'); const bars = pulse.cell.chart.orchestrator.bars; pulse.cell.chart.setVisibleRange({ from: bars.at(-9).time, to: bars.at(-1).time + 9e5 });
 return pulse.cell.priceStyle;
 //// tpo 2.5
-pulse.cell.setPriceStyle('tpo');
+pulse.cell.setPriceStyle('tpo'); const bars = pulse.cell.chart.orchestrator.bars; pulse.cell.chart.setVisibleRange({ from: bars.at(-120).time, to: bars.at(-1).time + 36e5 });
 return pulse.cell.priceStyle;
 //// pine 5
 pulse.cell.setPriceStyle('candles'); pulse.ws.context().togglePanel('pulse.pine', true);

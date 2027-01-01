@@ -161,7 +161,7 @@ registerRendererLayer({
         const ctx = begin(canvas, args, bounds), cell = cellOf(canvas), i = cell && app.market.find(plain(cell.symbol)), tf = cell && toMt5(cell.timeframe);
         if (priceStyle !== 'tpo' || !i || !tf || !bars.length) { end(); return ctx.restore(); }
         const [from, to] = seen(args), w = coords.pxPerBar(), { ground, text, accent } = app.theme, small = isDateBased(tf);
-        if (to < from) return ctx.restore(); // scrolled past the candles
+        if (!(to >= from)) return ctx.restore(); // scrolled past the candles
         if (small || settings.candles !== false) for (let n = from; n <= to; n++) candle(ctx, args, bars[n]!, coords.logicalToX(n), Math.max(1, w * 0.7), small ? 1 : 0.28);
         if (small) { hint(ctx, args, 'The market profile needs a timeframe below one day'); return ctx.restore(); }
         const period = String(settings.period ?? 'M30') as Timeframe, first = app.market.toBroker(bars[0]!.time, tf), wanted = Math.min(20_000, Math.ceil((app.market.brokerNow() - first) / TF_SECONDS[period])), key = `${i.id}|${period}|${Math.ceil(wanted / 2000)}`;
