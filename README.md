@@ -35,7 +35,7 @@ production build, so there is nothing to install. If you got the code from GitHu
    and press OK. One chart is enough for all pairs and timeframes. It does not need Algo Trading, and
    nothing has to be allowed in the MT5 options.
 
-**Have an older PulseBridge?** Repeat steps 2 to 4 with the new `PulseBridge.mq5` (1.31). Version 1.20 keeps working
+**Have an older PulseBridge?** Repeat steps 2 to 4 with the new `PulseBridge.mq5` (1.32). Version 1.20 keeps working
 through the address you allowed. 1.0 and 1.1 draw candles, but cannot send the order book, ticks for the footprint, or
 past trades for the journal. Your themes,
 contract choices and broker clock are kept. Drawings and layouts from version 1 are not carried over.

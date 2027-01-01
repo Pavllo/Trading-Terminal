@@ -9,14 +9,14 @@
 //| MQL5/Files/PulseCharts. It contains no trading calls.            |
 //+------------------------------------------------------------------+
 #property copyright "Pulse Charts"
-#property version   "1.31"
+#property version   "1.32"
 #property description "Read-only market data bridge for Pulse Charts."
 #property description "Nothing has to be filled in or allowed."
 
 input string InpAddress = ""; // Leave empty. Only if files do not work: http://127.0.0.1:8424
 
 #define PROTOCOL        "1"
-#define EA_VERSION      "1.31"
+#define EA_VERSION      "1.32"
 #define FOLDER          "PulseCharts\\"
 #define TIMER_MS        25
 #define FILE_TIMEOUT_MS 3000
@@ -35,6 +35,7 @@ ulong  g_retry_at;
 ulong  g_count;         // numbers the files, so that an old answer is never taken for a new one
 string g_books[];       // order books this EA listens to
 ulong  g_book_used[];
+string g_absent[];      // charts that are not stored on this computer, found out while signed out
 
 //+------------------------------------------------------------------+
 int OnInit()
@@ -269,7 +270,9 @@ void SendBars(string &f[])
 int ReadBars(const string symbol, const ENUM_TIMEFRAMES tf, const string mode, datetime time, int count, MqlRates &rates[])
   {
    bool online = (bool)TerminalInfoInteger(TERMINAL_CONNECTED);
-   if(!online && SeriesInfoInteger(symbol, PERIOD_M1, SERIES_TERMINAL_FIRSTDATE) == 0)
+   if(online)
+      ArrayResize(g_absent, 0);
+   else if(!IsStored(symbol, tf))
       return(OFFLINE);
 
    if(mode == "since")
@@ -288,16 +291,37 @@ int ReadBars(const string symbol, const ENUM_TIMEFRAMES tf, const string mode, d
    if(online)
       return(mode == "before" ? CopyRates(symbol, tf, time, count, rates) : CopyRates(symbol, tf, 0, count, rates));
 
-   if(CopyRates(symbol, tf, 0, 1, rates) != 1) // also makes MT5 build this timeframe from the stored minutes
-      return(OFFLINE);
    if(mode != "before")
       return(CopyRates(symbol, tf, 0, (int)MathMin(count, Bars(symbol, tf)), rates));
    datetime first = (datetime)SeriesInfoInteger(symbol, tf, SERIES_FIRSTDATE);
+   if(CopyRates(symbol, tf, 0, 1, rates) != 1)
+      return(-1);
    if(time > rates[0].time)
       time = rates[0].time;
    if(first == 0 || time < first)
       return(OFFLINE);
    return(CopyRates(symbol, tf, time, (int)MathMin(count, Bars(symbol, tf, first, time)), rates));
+  }
+
+// The only way to find out is to ask for one candle, which also makes MT5 load what it has. If there is nothing, that
+// takes the full 45 seconds, so it is done once for each chart.
+bool IsStored(const string symbol, const ENUM_TIMEFRAMES tf)
+  {
+   string name = symbol + " " + EnumToString(tf);
+   int known = ArraySize(g_absent);
+   for(int i = 0; i < known; i++)
+      if(g_absent[i] == name)
+         return(false);
+   MqlRates bar[];
+   ulong started = GetTickCount64();
+   if(CopyRates(symbol, tf, 0, 1, bar) == 1)
+      return(true);
+   if(GetTickCount64() - started > 2000)
+     {
+      ArrayResize(g_absent, known + 1);
+      g_absent[known] = name;
+     }
+   return(false);
   }
 
 // The open of the broker's current weekly or monthly candle, whatever the chart timeframe is.

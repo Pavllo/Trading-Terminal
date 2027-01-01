@@ -143,12 +143,13 @@ inline std::vector<Bar> bars_of(const string &symbol, ENUM_TIMEFRAMES tf) {
 inline bool signed_in();
 inline void await_broker(bool missing) { if (missing && !signed_in()) std::this_thread::sleep_for(std::chrono::seconds(4)); } // 45 s in MT5
 inline int PeriodSeconds(ENUM_TIMEFRAMES tf) { return (int)tf * 60; }
+inline std::set<std::string> g_loaded; // MT5 knows nothing about a chart until its candles were asked for once
 inline int fill(const std::vector<Bar> &b, Array<MqlRates> &r) { r.v.clear(); for (auto &x : b) r.v.push_back({datetime(x.t), x.o, x.h, x.l, x.c, x.v, 10, 0}); return (int)b.size(); }
-inline int CopyRates(const string &s, ENUM_TIMEFRAMES tf, int start, int count, Array<MqlRates> &r) { auto b = bars_of(s, tf); await_broker((int)b.size() < start + count); if ((int)b.size() <= start) { g_error = 4401; return -1; } b.resize(b.size() - start); if ((int)b.size() > count) b.erase(b.begin(), b.end() - count); return fill(b, r); }
+inline int CopyRates(const string &s, ENUM_TIMEFRAMES tf, int start, int count, Array<MqlRates> &r) { auto b = bars_of(s, tf); g_loaded.insert(s.s + EnumToString(tf).s); await_broker((int)b.size() < start + count); if ((int)b.size() <= start) { g_error = 4401; return -1; } b.resize(b.size() - start); if ((int)b.size() > count) b.erase(b.begin(), b.end() - count); return fill(b, r); }
 inline int CopyRates(const string &s, ENUM_TIMEFRAMES tf, datetime from, int count, Array<MqlRates> &r) { std::vector<Bar> b, all = bars_of(s, tf); for (auto &x : all) if (x.t <= from.v) b.push_back(x); await_broker((int)b.size() < count || from.v > all.back().t); if ((int)b.size() > count) b.erase(b.begin(), b.end() - count); if (b.empty()) { g_error = 4401; return -1; } return fill(b, r); }
-inline int Bars(const string &s, ENUM_TIMEFRAMES tf) { return (int)bars_of(s, tf).size(); }
+inline int Bars(const string &s, ENUM_TIMEFRAMES tf) { return g_loaded.count(s.s + EnumToString(tf).s) ? (int)bars_of(s, tf).size() : 0; }
 inline int Bars(const string &s, ENUM_TIMEFRAMES tf, datetime from, datetime to) { int n = 0; for (auto &x : bars_of(s, tf)) n += x.t >= from.v && x.t <= to.v; return n; }
-inline long SeriesInfoInteger(const string &s, ENUM_TIMEFRAMES tf, int p) { if (p == SERIES_SYNCHRONIZED) return 1; auto b = bars_of(s, tf); return b.empty() ? 0 : b.front().t; }
+inline long SeriesInfoInteger(const string &s, ENUM_TIMEFRAMES tf, int p) { if (!g_loaded.count(s.s + EnumToString(tf).s)) return 0; if (p == SERIES_SYNCHRONIZED) return 1; auto b = bars_of(s, tf); return b.empty() ? 0 : b.front().t; }
 inline bool SymbolSelect(const string &s, bool) { auto i = g_symbols.find(s.s); if (i == g_symbols.end()) { g_error = 4301; return false; } i->second.selected = true; return true; }
 inline int SymbolsTotal(bool) { return (int)g_order.size(); }
 inline string SymbolName(int i, bool) { return g_order[i]; }

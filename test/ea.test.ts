@@ -129,8 +129,7 @@ describe('Expert Advisor sources', { skip: !compiler && 'no C++ compiler', concu
     const ea = new Terminal('PulseBridge', s.url);
     try {
       await ea.until((x) => x.note.startsWith('connected'), 'connect');
-      const page = { symbol: 'EURUSD', tf: 'M15', count: 500, opens: 1 };
-      const before = await s.request<BarsReply>('bars', 'live', page), newest = before.bars.at(-1)![0];
+      const page = { symbol: 'EURUSD', tf: 'M15', count: 500, opens: 1 }, newest = Math.floor((Date.now() / 1000 + 7200) / 900) * 900;
       ea.send('online 0');
       ea.send('stored EURUSD 259200 700'); // the last 700 candles until three days ago
       await ea.state();
@@ -146,9 +145,12 @@ describe('Expert Advisor sources', { skip: !compiler && 'no C++ compiler', concu
       const older = await s.request<BarsReply>('bars', 'live', { ...page, before: start - 1 });
       assert.deepEqual([older.bars.length, older.synced], [200, false]);
       await assert.rejects(s.request('bars', 'live', { ...page, before: older.bars[0]![0] - 1 }), /not signed in/);
-      await assert.rejects(s.request('bars', 'live', { ...page, symbol: 'USDJPY' }), /not signed in/);
       await assert.rejects(s.request('ticks', 'live', { symbol: 'EURUSD', from: 1, until: 2 }), /not signed in/);
       assert.ok(performance.now() - at < 2000, 'nothing waited');
+      await assert.rejects(s.request('bars', 'live', { ...page, symbol: 'USDJPY' }), /not signed in/); // finding that out takes a while
+      const again = performance.now();
+      await assert.rejects(s.request('bars', 'live', { ...page, symbol: 'USDJPY' }), /not signed in/);
+      assert.ok(performance.now() - again < 1000, 'asked only once');
 
       // Signed in again: the gap comes with the next update, however long it is.
       ea.send('stored EURUSD 0 1200'); ea.send('online 1');
