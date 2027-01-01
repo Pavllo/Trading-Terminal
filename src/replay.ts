@@ -5,6 +5,7 @@ import { TF_SECONDS, type Timeframe } from '../shared/protocol.ts';
 import { toMt5 } from '../shared/frames.ts';
 import { app } from './app.ts';
 import { ICONS, button, el, iconButton, openMenu, select, svg } from './dom.ts';
+import { moved, scrubEnd, scrubTo, shownOf, tapeOf } from './scrub.ts';
 import { begin } from './sky.ts';
 import { read, write } from './store.ts';
 import { alpha, mix } from './theme.ts';
@@ -72,7 +73,33 @@ function build(): void {
   const update = button('Next update', () => { replay.stepUpdate(); draw(); });
   const speed = select(SPEEDS, ui.speed, (v) => { ui.speed = v; saveUi(); if (replay.state.playing) replay.play(Number(v)); }, 'Speed');
   const step = select([['bar', 'Whole candles'], ...STEPS.map((s): [string, string] => [s, `Build from ${s}`])], ui.step, (v) => { ui.step = v; saveUi(); setTicks(); draw(); }, 'How candles appear');
-  const slider = el<HTMLInputElement>('input', { type: 'range', class: 'history', 'aria-label': 'Move through history', onchange: () => void startAt(Number(slider.value)) });
+  // The slider counts candles, so weekends take no room on it. The charts follow while it moves.
+  let held: 'no' | 'starting' | 'playing' | 'paused' = 'no';
+  const drag = async () => {
+    if (held === 'no') {
+      pick(false);
+      held = replay.state.playing ? 'playing' : 'paused';
+      if (held === 'playing') replay.pause();
+      if (!replay.state.active) {
+        held = 'starting';
+        const all = tapeOf(app.cell.chart);
+        await startAt(all[Math.min(Number(slider.value), all.length - 1) - 1]!.time);
+        held = 'paused';
+      }
+    }
+    if (held !== 'starting' && replay.state.active) scrubTo(Number(slider.value), draw);
+  };
+  const release = () => {
+    if (held === 'starting') return void setTimeout(release, 50);
+    if (held === 'no') return;
+    const again = held === 'playing';
+    held = 'no';
+    if (!replay.state.active) return;
+    scrubEnd();
+    if (again) replay.play(Number(ui.speed));
+    draw();
+  };
+  const slider = el<HTMLInputElement>('input', { type: 'range', class: 'history', min: 1, 'aria-label': 'Move through history', oninput: () => void drag(), onchange: release });
   const time = el('span', { class: 'num when' }), note = el('span', { class: 'when' });
   const pin = iconButton(ICONS.panel, 'Pin to the bottom', () => { ui.pinned = !ui.pinned; saveUi(); place(); });
   bar = el('div', { class: 'p-strip p-replay' }, el('b', {}, 'Replay'), from, when, play, next, update, speed, step, slider, time, note, el('span', { class: 'gap' }), pin, button('Exit replay', close));
@@ -86,19 +113,19 @@ function build(): void {
   };
   draw = () => {
     if (!bar) return;
-    const s = replay.state, b = app.cell.chart.replay.bounds;
+    const s = replay.state, all = tapeOf(app.cell.chart).length;
     play.innerHTML = svg(s.playing ? ICONS.pause : ICONS.play);
     play.setAttribute('aria-label', s.playing ? 'Pause' : 'Play');
     play.title = s.playing ? 'Pause' : 'Play';
     for (const c of [play, next, update]) c.disabled = !s.active;
-    slider.disabled = !b;
-    if (b) {
-      slider.min = String(b.first);
-      slider.max = String(b.last);
-      if (document.activeElement !== slider) slider.value = String(s.cursorTime ?? b.last);
-    }
+    update.hidden = ui.step === 'bar';
+    slider.disabled = all < 2;
+    slider.max = String(s.active ? all - 1 : all);
+    if (held === 'no') slider.value = String(shownOf(app.cell.chart));
+    slider.style.setProperty('--at', `${(100 * (Number(slider.value) - 1)) / Math.max(1, Number(slider.max) - 1)}%`);
+    slider.setAttribute('aria-valuetext', s.cursorTime ? zoned(s.cursorTime) : 'Newest candle');
     time.textContent = s.active && s.cursorTime ? zoned(s.cursorTime) : '';
-    note.textContent = picking ? 'Click a candle to start there' : s.active ? `${s.remaining} candles left` : '';
+    note.textContent = picking ? 'Click a candle to start there' : s.active ? `${s.remaining} left` : '';
   };
   // Drag the floating bar by its background.
   bar.onpointerdown = (e) => {
@@ -135,6 +162,17 @@ registerWidgetAttachment({
     // The workspace object exists only after its attachments are mounted.
     setTimeout(() => {
       const { replay } = app.ws;
+      // A new candle moves the chart by one place. It glides there, at the pace of the replay.
+      const shown = new WeakMap<object, number>();
+      const follow = (glide: boolean) => {
+        for (const { chart } of app.ws.cells()) {
+          const now = shownOf(chart), by = now - (shown.get(chart) ?? now);
+          shown.set(chart, now);
+          if (glide && by > 0 && by < 20) moved(chart, by, Math.max(40, Math.min(120, 0.35 * (replay.state.playing ? Number(ui.speed) : 300))));
+        }
+      };
+      replay.on('replay:start', () => follow(false));
+      for (const event of ['replay:step', 'replay:tick'] as const) replay.on(event as 'replay:step', () => follow(true));
       for (const event of ['replay:start', 'replay:step', 'replay:tick', 'replay:play', 'replay:pause'] as const) replay.on(event as 'replay:step', () => draw());
       replay.on('replay:end', ({ reason }) => { if (reason !== 'stopped' && bar) app.toast('The replay reached the newest candle.'); draw(); });
       app.ws.keymap.register({ id: 'pulse.replay.step', keys: 'shift+ArrowRight', label: 'Replay: next candle', when: () => app.ws.replay.state.active, run: () => { app.ws.replay.step(); } });

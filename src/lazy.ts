@@ -57,6 +57,7 @@ class LazyLevels implements NativeIndicator {
   private o: LazyOptions = D;
   private ladder: ReturnType<typeof wantLadder> | null = null;
   private timer = 0;
+  private cost = 0;
 
   start(ctx: NativeIndicatorContext, inputs: Record<string, InputValue>): void {
     this.ctx = ctx;
@@ -77,6 +78,7 @@ class LazyLevels implements NativeIndicator {
     if (!this.timer) this.timer = window.setTimeout(() => { this.timer = 0; this.compute(); }, 60);
   }
   private compute(): void {
+    const from = performance.now();
     const own = this.tf, candles = this.ctx.bars(), market = app.market;
     const last = candles.at(-1);
     if (!own || !last || !this.ladder) return;
@@ -101,8 +103,10 @@ class LazyLevels implements NativeIndicator {
     };
     this.ctx.pushData(data);
     this.ctx.emit({});
+    this.cost = performance.now() - from;
   }
-  onBars(): void { this.soon(); }
+  /** In a replay the levels move with every candle, so they are not gathered up first. */
+  onBars(): void { if (app.ws?.replay?.state.active && this.cost < 4) this.compute(); else this.soon(); }
   onViewport(): void {}
   setInputs(inputs: Record<string, InputValue>): void { this.o = toOptions(inputs); this.reload(); }
   suspend(): void { this.ladder?.end(); this.ladder = null; this.ctx.pushData(undefined); }

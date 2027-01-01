@@ -216,8 +216,9 @@ abstract class InsideCandles implements NativeIndicator {
   protected inputs: Record<string, InputValue> = {};
   private source: { key: string; from: ReturnType<typeof fineCandles> } | null = null;
   private timer = 0;
+  private cost = 0;
   start(ctx: NativeIndicatorContext, inputs: Record<string, InputValue>): void { this.ctx = ctx; this.inputs = inputs; this.soon(); }
-  onBars(): void { this.soon(); }
+  onBars(): void { if (replaying() && this.source && this.cost < 4) this.compute(); else this.soon(); }
   onViewport(): void {}
   setInputs(inputs: Record<string, InputValue>): void { this.inputs = inputs; this.soon(); }
   suspend(): void { clearTimeout(this.timer); this.timer = 0; this.source?.from.end(); this.source = null; this.ctx.pushData(undefined); }
@@ -228,11 +229,12 @@ abstract class InsideCandles implements NativeIndicator {
   protected get digits(): number { return app.market.find(plain(this.ctx.symbol))?.info.digits ?? 5; }
 
   private compute(): void {
-    const bars = this.ctx.bars(), tf = this.tf;
+    const from = performance.now(), bars = this.ctx.bars(), tf = this.tf;
     if (!bars.length) return;
     const finer = finerThan(tf, bars.length), count = Math.ceil((TF_SECONDS[tf] / TF_SECONDS[finer]) * bars.length), key = `${this.ctx.symbol}|${finer}|${Math.ceil(count / 2000)}`;
     if (this.source?.key !== key) { this.source?.from.end(); this.source = { key, from: fineCandles(plain(this.ctx.symbol), finer, count, () => this.soon()) }; }
     this.draw(bars, tf, finer);
+    this.cost = performance.now() - from;
   }
   /** The finer candles that belong to each candle. A candle without any stands for itself. */
   protected *inside(bars: readonly OHLCV[], tf: Timeframe): Generator<[index: number, parts: Bar[], before: number]> {

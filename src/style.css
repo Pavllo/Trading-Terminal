@@ -150,7 +150,7 @@ body { margin: 0; height: 100dvh; overflow: hidden; }
 .p-strip .icon-btn:disabled { opacity: .35; cursor: default; }
 .p-replay { position: relative; z-index: 5; }
 .p-replay { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
-.p-replay .history { flex: 0 1 200px; width: 60px; min-width: 60px; padding: 0; background: none; border: 0; accent-color: var(--accent); }
+.p-replay .history { flex: 1 1 200px; width: 60px; min-width: 60px; max-width: 560px; padding: 0; background: none; border: 0; accent-color: var(--accent); }
 .p-replay .when { color: var(--muted); overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
 .p-replay.floating { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); width: max-content; max-width: 94%; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); cursor: grab; box-shadow: 0 10px 30px #0007; }
 .p-picking canvas { cursor: crosshair; }
